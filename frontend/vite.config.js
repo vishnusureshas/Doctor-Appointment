@@ -9,5 +9,8 @@ export default defineConfig({
   test: {
     environment: 'jsdom',
     setupFiles: './tests/setup.js',
+    // The default 5s is too tight on slower CI/build machines (cold transforms
+    // regularly push the heavier flow tests past it).
+    testTimeout: 15000,
   },
 });

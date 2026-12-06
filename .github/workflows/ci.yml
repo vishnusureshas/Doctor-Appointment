@@ -118,6 +118,70 @@ jobs:
           path: frontend/dist
           if-no-files-found: error
 
+  deploy-frontend:
+    needs: [backend, frontend, docker]
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+
+    steps:
+      # netlify.toml at the repo root holds the redirects/headers (SPA fallback
+      # and the /api proxy), so it must be present for the CLI deploy.
+      - uses: actions/checkout@v4
+
+      - name: Check Netlify secrets
+        id: check
+        env:
+          NETLIFY_AUTH_TOKEN: ${{ secrets.NETLIFY_AUTH_TOKEN }}
+          NETLIFY_SITE_ID: ${{ secrets.NETLIFY_SITE_ID }}
+        run: |
+          if [ -z "$NETLIFY_AUTH_TOKEN" ] || [ -z "$NETLIFY_SITE_ID" ]; then
+            echo "skip=true" >> "$GITHUB_OUTPUT"
+            echo "::warning::NETLIFY_AUTH_TOKEN or NETLIFY_SITE_ID is not set; skipping frontend deploy."
+          else
+            echo "skip=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Download tested build artifact
+        if: steps.check.outputs.skip == 'false'
+        uses: actions/download-artifact@v4
+        with:
+          name: frontend-dist
+          path: frontend/dist
+
+      - name: Deploy to Netlify
+        if: steps.check.outputs.skip == 'false'
+        env:
+          NETLIFY_AUTH_TOKEN: ${{ secrets.NETLIFY_AUTH_TOKEN }}
+          NETLIFY_SITE_ID: ${{ secrets.NETLIFY_SITE_ID }}
+        run: |
+          npx --yes netlify-cli@17 deploy \
+            --prod \
+            --dir=frontend/dist \
+            --message "ci ${GITHUB_SHA}"
+
+      # Fails loudly if the new bundle is not live or the API proxy broke,
+      # instead of leaving a stale/partially configured site in production.
+      - name: Verify the deployed site
+        if: steps.check.outputs.skip == 'false'
+        env:
+          NETLIFY_AUTH_TOKEN: ${{ secrets.NETLIFY_AUTH_TOKEN }}
+          NETLIFY_SITE_ID: ${{ secrets.NETLIFY_SITE_ID }}
+        run: |
+          site=$(npx --yes netlify-cli@17 api getSite --data "{\"site_id\":\"$NETLIFY_SITE_ID\"}")
+          base=$(echo "$site" | jq -r '.ssl_url')
+          bundle=$(grep -o 'assets/index-[A-Za-z0-9_-]*\.js' frontend/dist/index.html | head -1)
+          echo "expecting $bundle on $base"
+          for attempt in $(seq 1 20); do
+            if curl -fsS --max-time 20 "$base/" | grep -q "$bundle"; then
+              curl -fsS --max-time 30 "$base/api/v1/clinics" | grep -q '"success":true'
+              echo "frontend bundle and API proxy are live"
+              exit 0
+            fi
+            sleep 6
+          done
+          echo "::error::$bundle is not being served by $base"
+          exit 1
+
   docker:
     needs: backend
     runs-on: ubuntu-latest
