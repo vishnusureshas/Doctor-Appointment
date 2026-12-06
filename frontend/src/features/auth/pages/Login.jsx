@@ -3,8 +3,9 @@ import { useForm } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
 import toast from 'react-hot-toast';
-import AuthCard from '../../../components/AuthCard';
+import AuthSplitLayout from '../../../components/AuthSplitLayout';
 import Button from '../../../components/Button';
+import Icon from '../../../components/icons';
 import Input from '../../../components/Input';
 import { useLoginMutation } from '../../../api/authApi';
 import { setSession } from '../authSlice';
@@ -14,6 +15,12 @@ import { unwrap } from '../../../utils/envelope';
 import { safeRedirect } from '../roleHome';
 import { useAppDispatch } from '../../../app/hooks';
 import { markSessionHint } from '../../../utils/sessionHint';
+
+const ASIDE_POINTS = [
+  'Book verified specialists in minutes',
+  'Consult in person, by video, or by phone',
+  'Keep prescriptions and records together',
+];
 
 export default function Login() {
   const dispatch = useAppDispatch();
@@ -49,21 +56,28 @@ export default function Login() {
   };
 
   return (
-    <AuthCard
+    <AuthSplitLayout
+      eyebrow="Patient and doctor portal"
       title="Welcome back"
-      subtitle="Sign in to manage your appointments."
+      subtitle="Sign in to manage appointments, consultations, and your health records."
+      asideTitle="Your care, all in one place."
+      asideDescription="Pick up where you left off and keep every appointment, prescription, and conversation within reach."
+      asidePoints={ASIDE_POINTS}
       footer={
         <>
           New here?{' '}
-          <Link to="/register" className="font-medium text-brand-600 hover:underline">
+          <Link to="/register" className="font-semibold text-brand-600 hover:text-brand-700">
             Create an account
           </Link>
         </>
       }
     >
-      <form className="space-y-4" onSubmit={handleSubmit(onSubmit)} noValidate>
+      <form className="space-y-5" onSubmit={handleSubmit(onSubmit)} noValidate>
         {suspended ? (
-          <div role="alert" className="rounded-md border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-700">
+          <div
+            role="alert"
+            className="rounded-2xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700"
+          >
             This account is suspended. Contact support for help.
           </div>
         ) : null}
@@ -77,16 +91,20 @@ export default function Login() {
           {...register('password')}
         />
 
+        <div className="flex items-center justify-between gap-3">
+          <span className="inline-flex items-center gap-1.5 text-xs font-medium text-slate-400">
+            <Icon name="lock" className="h-3.5 w-3.5" />
+            Secure sign in
+          </span>
+          <Link to="/forgot-password" className="text-sm font-semibold text-brand-600 hover:text-brand-700">
+            Forgot password?
+          </Link>
+        </div>
+
         <Button type="submit" loading={isLoading} disabled={suspended} className="w-full">
           Sign in
         </Button>
-
-        <p className="text-center text-sm">
-          <Link to="/forgot-password" className="text-brand-600 hover:underline">
-            Forgot your password?
-          </Link>
-        </p>
       </form>
-    </AuthCard>
+    </AuthSplitLayout>
   );
 }
