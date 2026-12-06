@@ -7,11 +7,19 @@ export function formatMoney(minorUnits, currency = 'USD') {
   }
 }
 
+// `toLocaleDateString` rejects clock options ("Can't set option timeStyle for
+// date formats"), so any call that asks for a time must use `toLocaleString`.
+const TIME_OPTIONS = ['timeStyle', 'hour', 'minute', 'second', 'fractionalSecondDigits', 'dayPeriod'];
+
 export function formatDate(value, options) {
   if (!value) return '—';
   const date = new Date(value);
   if (Number.isNaN(date.getTime())) return '—';
-  return date.toLocaleDateString(undefined, options ?? { year: 'numeric', month: 'short', day: 'numeric' });
+  const resolved = options ?? { year: 'numeric', month: 'short', day: 'numeric' };
+  const wantsTime = TIME_OPTIONS.some((key) => resolved[key] !== undefined);
+  return wantsTime
+    ? date.toLocaleString(undefined, resolved)
+    : date.toLocaleDateString(undefined, resolved);
 }
 
 export function formatRating(value) {
