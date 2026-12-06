@@ -8,6 +8,7 @@ import { env } from './config/env';
 import { prisma } from './config/prisma';
 import { requestId } from './middleware/requestId';
 import { requestLogger } from './middleware/requestLogger';
+import { clientIp } from './middleware/clientIp';
 import { recordRequest, recordDuration, metricsText } from './metrics';
 import { maintenanceGuard } from './middleware/maintenance';
 import { errorHandler } from './middleware/errorHandler';
@@ -45,6 +46,7 @@ app.use(
 
 app.use(express.json({ limit: '1mb' }));
 app.use(cookieParser());
+app.use(clientIp);
 app.use(requestId);
 app.use(requestLogger);
 

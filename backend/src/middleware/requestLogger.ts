@@ -6,6 +6,7 @@ export const requestLogger: RequestHandler = (req, res, next) => {
   res.on('finish', () => {
     logger.info({
       request_id: req.id,
+      ip: req.clientIp,
       method: req.method,
       path: req.originalUrl,
       status: res.statusCode,

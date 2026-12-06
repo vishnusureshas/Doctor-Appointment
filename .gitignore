@@ -18,6 +18,7 @@ backend/nginx/certs/*
 !backend/nginx/certs/.gitkeep
 backend/nginx/certbot/*
 !backend/nginx/certbot/.gitkeep
+backend/nginx/letsencrypt/
 *.log
 
 # Editors / OS

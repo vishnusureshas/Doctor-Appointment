@@ -1,0 +1,37 @@
+name: Load test
+
+on:
+  workflow_dispatch:
+    inputs:
+      base_url:
+        description: API base URL (use the Render URL, not the Netlify proxy)
+        required: true
+        default: https://doctor-appointment-api-kxfy.onrender.com
+      vus:
+        description: Virtual users
+        required: true
+        default: "20"
+      duration:
+        description: Test duration
+        required: true
+        default: 2m
+
+permissions:
+  contents: read
+
+jobs:
+  k6:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: grafana/setup-k6-action@v1
+
+      - name: Run load test
+        uses: grafana/run-k6-action@v1
+        env:
+          BASE_URL: ${{ inputs.base_url }}
+          VUS: ${{ inputs.vus }}
+          DURATION: ${{ inputs.duration }}
+        with:
+          path: backend/loadtest/k6-booking.js

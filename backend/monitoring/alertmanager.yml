@@ -1,0 +1,15 @@
+# Alerts are routed here by Prometheus. Add a real receiver (email, Slack,
+# PagerDuty, or a generic webhook) before relying on notifications.
+route:
+  receiver: default
+  group_by: ["alertname"]
+  group_wait: 30s
+  group_interval: 5m
+  repeat_interval: 4h
+
+receivers:
+  - name: default
+    # Example:
+    # webhook_configs:
+    #   - url: "https://hooks.example.com/alertmanager"
+    #     send_resolved: true

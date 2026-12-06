@@ -15,7 +15,7 @@ x-api: &api
     DATABASE_URL: postgresql://${POSTGRES_USER:-app_user}:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB:-doctor_appt}?schema=public&connection_limit=10&pool_timeout=20
     REDIS_URL: redis://redis:6379
     ENABLE_JOBS: "false"
-    TRUST_PROXY_HOPS: "1"
+    TRUST_PROXY_HOPS: ${TRUST_PROXY_HOPS:-1}
     CORS_ORIGINS: ${PUBLIC_APP_URL:?set PUBLIC_APP_URL}
     APP_URL: ${PUBLIC_APP_URL:?set PUBLIC_APP_URL}
   expose:
@@ -45,6 +45,11 @@ x-api: &api
   init: true
   stop_grace_period: 20s
   mem_limit: 512m
+  read_only: true
+  tmpfs:
+    - /tmp
+  cap_drop:
+    - ALL
   security_opt:
     - no-new-privileges:true
   networks:
@@ -160,6 +165,11 @@ services:
     init: true
     stop_grace_period: 20s
     mem_limit: 512m
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop:
+      - ALL
     security_opt:
       - no-new-privileges:true
     networks:
@@ -188,6 +198,20 @@ services:
     restart: unless-stopped
     stop_grace_period: 10s
     mem_limit: 128m
+    read_only: true
+    tmpfs:
+      - /var/cache/nginx
+      - /var/run
+      - /var/log/nginx
+    # The official nginx image starts as root, chowns its temp dirs, then
+    # drops workers to the nginx user. These are the minimum capabilities
+    # needed for that; everything else is dropped.
+    cap_drop:
+      - ALL
+    cap_add:
+      - CHOWN
+      - SETGID
+      - SETUID
     security_opt:
       - no-new-privileges:true
     networks:
@@ -200,14 +224,71 @@ services:
     command:
       - --config.file=/etc/prometheus/prometheus.yml
       - --storage.tsdb.path=/prometheus
+    ports:
+      - "127.0.0.1:9090:9090"
     volumes:
       - ./monitoring/prometheus.yml:/etc/prometheus/prometheus.yml:ro
       - ./monitoring/alerts.yml:/etc/prometheus/alerts.yml:ro
       - promdata:/prometheus
     depends_on:
+      alertmanager:
+        condition: service_started
       api-1:
         condition: service_started
       api-2:
+        condition: service_started
+    restart: unless-stopped
+    mem_limit: 256m
+    security_opt:
+      - no-new-privileges:true
+    networks:
+      - app
+    logging: *default-logging
+
+  alertmanager:
+    image: prom/alertmanager:v0.27.0
+    profiles: ["monitoring"]
+    command:
+      - --config.file=/etc/alertmanager/alertmanager.yml
+      - --storage.path=/alertmanager
+    ports:
+      - "127.0.0.1:9093:9093"
+    volumes:
+      - ./monitoring/alertmanager.yml:/etc/alertmanager/alertmanager.yml:ro
+      - alertmanagerdata:/alertmanager
+    restart: unless-stopped
+    mem_limit: 128m
+    security_opt:
+      - no-new-privileges:true
+    networks:
+      - app
+    logging: *default-logging
+
+  grafana:
+    image: grafana/grafana-oss:11.3.0
+    profiles: ["monitoring"]
+    environment:
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:-}
+      GF_USERS_ALLOW_SIGN_UP: "false"
+    # Fail at startup (only when the monitoring profile is enabled) instead of
+    # requiring this variable for the base stack.
+    entrypoint:
+      - /bin/sh
+      - -c
+    command:
+      - |
+        if [ -z "$$GF_SECURITY_ADMIN_PASSWORD" ] || [ "$$GF_SECURITY_ADMIN_PASSWORD" = "change_me" ]; then
+          echo "GRAFANA_ADMIN_PASSWORD must be set to a strong value for the monitoring profile" >&2
+          exit 1
+        fi
+        exec /run.sh
+    ports:
+      - "127.0.0.1:3000:3000"
+    volumes:
+      - ./monitoring/grafana/provisioning:/etc/grafana/provisioning:ro
+      - grafanadata:/var/lib/grafana
+    depends_on:
+      prometheus:
         condition: service_started
     restart: unless-stopped
     mem_limit: 256m
@@ -222,6 +303,8 @@ volumes:
   redisdata:
   uploads:
   promdata:
+  alertmanagerdata:
+  grafanadata:
 
 networks:
   app:

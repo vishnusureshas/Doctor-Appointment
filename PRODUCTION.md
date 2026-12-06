@@ -4,9 +4,10 @@ This document describes the production topology for the doctor appointment
 platform and the difference between the free demo deployment and a real
 production deployment.
 
-Short version: the application code has production hardening in place, and a
-self-hosted load-balanced Compose stack is included. A real production rollout
-still needs managed infrastructure, backups, monitoring, load testing, and an
+Short version: the application code, CI/CD, and edge hardening are in place,
+and a self-hosted load-balanced Compose stack plus monitoring profile are
+included. A real production rollout still needs managed infrastructure,
+backups, a real alert receiver/dashboard, staging load tests, and an
 operations/security review. Free Render/Netlify tiers are demo-only.
 
 ## 1. Topology
@@ -39,7 +40,8 @@ Nginx edge container
 
 The included `backend/docker-compose.prod.yml` implements the Nginx edge,
 two API replicas, a separate worker, Postgres, Redis, health checks, restart
-policies, private data network, and optional Prometheus.
+policies, private data network, and optional Prometheus/Alertmanager/Grafana
+(`--profile monitoring`).
 
 ### Managed-cloud production
 
@@ -82,15 +84,19 @@ deployment or as a reference for the edge configuration.
   own health endpoint on `WORKER_HEALTH_PORT` (default `4001`).
 - **Managed Postgres**: primary + standby, automated backups, point-in-time
   recovery, monitoring, and connection pooling. Use the direct non-pooled URL
-  for migrations and the pooled URL for the application when applicable.
+  for migrations and the pooled URL for the application when Prisma `directUrl`
+  support is configured; otherwise use the direct URL for both and run
+  migrations once.
 - **Managed Redis**: BullMQ queues and rate-limit state. Use `noeviction` so
   queued jobs are not evicted. Enable TLS/auth in production.
 - **Object storage**: local uploads are not shared across hosts. Multi-node
   deployments must use S3/R2-compatible storage. Signed URLs use
   `FILE_SIGNING_SECRET`.
 - **Observability**: metrics, structured logs, request IDs, error tracking,
-  uptime checks, and alerts. The repository includes Prometheus configuration
-  and alert rules, but not a full Grafana/Sentry deployment.
+  uptime checks, and alerts. The Compose monitoring profile includes Prometheus,
+  Alertmanager, and Grafana with a provisioned Prometheus datasource. Add a real
+  Alertmanager receiver and Grafana dashboard before relying on notifications;
+  Sentry/OpenTelemetry are still not wired in.
 
 ## 3. What is implemented
 
@@ -112,20 +118,39 @@ deployment or as a reference for the edge configuration.
   - Redis readiness check;
   - graceful shutdown.
 - Nginx edge config in `backend/nginx/conf.d/default.conf`:
-  - HTTP to HTTPS redirect, TLS, HSTS, security headers;
+  - HTTP to HTTPS redirect, TLS, HSTS, security headers, OCSP stapling;
   - SPA static serving and cache headers;
   - two API upstreams with `least_conn`, `resolve`, keepalive, failover;
   - `/health` proxying, `/metrics` denied externally;
-  - rate and connection limits.
+  - rate and connection limits;
+  - validated `X-Request-ID` propagation.
+- Real client IP handling in `backend/src/middleware/clientIp.ts`:
+  - trusts Netlify (`X-NF-Client-Connection-IP`), Cloudflare
+    (`CF-Connecting-IP`), and nginx (`X-Real-IP`) before falling back to
+    Express `req.ip`; `00-realip.conf` restores Cloudflare addresses at nginx.
+- Redis-backed API rate limiting in `backend/src/middleware/rateLimit.ts` when
+  `REDIS_URL` is set, so limits are shared across API replicas. Tests and
+  single-process dev can force memory with `RATE_LIMIT_STORE=memory`.
 - Edge image in `deploy/nginx/Dockerfile` builds the SPA with
   `VITE_API_URL=/api/v1` and serves it from Nginx.
 - `backend/docker-compose.prod.yml` runs Postgres, Redis, migrations,
-  `api-1`, `api-2`, worker, Nginx, and optional Prometheus with health checks,
-  private networks, logging rotation, and resource limits.
-- CI in `.github/workflows/ci.yml` runs backend and frontend checks, builds the
-  Docker image, and has gated Render/Netlify deploy jobs for the free demo.
+  `api-1`, `api-2`, worker, Nginx, and optional Prometheus/Alertmanager/Grafana
+  with health checks, private networks, logging rotation, and resource limits.
+  API/worker/Nginx run read-only with dropped capabilities; Nginx keeps only
+  `CHOWN`, `SETGID`, and `SETUID` for its entrypoint.
+- `backend/scripts/init-certs.sh` and `renew-certs.sh` issue/renew Let's Encrypt
+  certificates and reload Nginx.
+- CI in `.github/workflows/ci.yml` runs backend/frontend checks, production
+  dependency audits, builds/scans Docker images, validates the read-only edge,
+  pushes GHCR images, optionally migrates Neon, deploys the free demo, and runs
+  live smoke tests. `keepalive.yml` warms the free services; `loadtest.yml` is a
+  manual k6 workflow.
+- `deploy/render.production.yaml` is the paid production reference: 2+ web
+  instances, a dedicated worker, pre-deploy migrations, an environment group,
+  and S3 uploads.
 - Netlify demo headers in `netlify.toml`: HSTS, nosniff, frame deny,
   referrer policy, permissions policy, immutable asset caching, API no-store.
+  The Netlify build command also runs frontend lint/tests before building.
 
 ## 4. Self-hosted deployment
 
@@ -156,6 +181,20 @@ or a Cloudflare Origin Certificate. Place `fullchain.pem` and `privkey.pem` in
 `backend/nginx/certs/`. The directory is intentionally excluded from Git.
 For ACME HTTP-01 challenges, mount the webroot at `backend/nginx/certbot/`.
 
+The included Let's Encrypt flow bootstraps with a self-signed certificate so
+Nginx can start, then obtains the real certificate:
+
+```sh
+cd backend
+sh scripts/generate-dev-certs.sh
+docker compose -f docker-compose.prod.yml up -d
+DOMAIN=app.example.com EMAIL=ops@example.com sh scripts/init-certs.sh
+```
+
+Schedule `DOMAIN=app.example.com sh scripts/renew-certs.sh` (for example twice
+daily via cron or a systemd timer). The script renews, copies the new
+certificate, and reloads Nginx.
+
 ### Required environment
 
 Create `backend/.env` or inject the same variables from your secret manager.
@@ -163,6 +202,8 @@ At minimum:
 
 ```dotenv
 PUBLIC_APP_URL=https://app.example.com
+# CDN + Nginx = 2; Nginx only = 1; no proxy = 0.
+TRUST_PROXY_HOPS=2
 POSTGRES_USER=app_user
 POSTGRES_PASSWORD=<strong-random-password>
 POSTGRES_DB=doctor_appt
@@ -173,17 +214,19 @@ FILE_SIGNING_SECRET=<different 32+ random chars>
 PAYMENT_WEBHOOK_SECRET=<provider webhook secret>
 
 PAYMENT_MODE=live
-RAZORPAY_KEY_ID=<live key>
-RAZORPAY_KEY_SECRET=<live secret>
-RAZORPAY_WEBHOOK_SECRET=<live webhook secret>
+PAYMENT_KEY_ID=<live key>
+PAYMENT_KEY_SECRET=<live secret>
 
 STORAGE_DRIVER=s3
 S3_ENDPOINT=<provider endpoint, if not AWS>
 S3_REGION=<region>
 S3_BUCKET=<private bucket>
-S3_ACCESS_KEY_ID=<key>
-S3_SECRET_ACCESS_KEY=<secret>
+S3_ACCESS_KEY=<key>
+S3_SECRET_KEY=<secret>
 S3_FORCE_PATH_STYLE=true|false
+
+# Paid/scaled deployments: run migrations once in CI/preDeployCommand.
+RUN_MIGRATIONS_ON_BOOT=false
 ```
 
 Set SMTP values and any provider credentials used by the application. Do not
@@ -205,13 +248,31 @@ docker compose -f docker-compose.prod.yml up -d
 docker compose -f docker-compose.prod.yml ps
 ```
 
+To include monitoring:
+
+```sh
+GRAFANA_ADMIN_PASSWORD='<strong-random-password>' \
+  docker compose -f docker-compose.prod.yml --profile monitoring up -d
+```
+
+Prometheus scrapes both API replicas and sends alerts to Alertmanager. Edit
+`backend/monitoring/alertmanager.yml` to add a real receiver (email, Slack,
+PagerDuty, or webhook); the default receiver keeps alerts visible in the
+Alertmanager UI but does not deliver them. Grafana is provisioned with the
+Prometheus datasource; add dashboards under
+`backend/monitoring/grafana/provisioning/dashboards/`.
+
+Prometheus, Alertmanager, and Grafana bind to `127.0.0.1:9090`, `:9093`, and
+`:3000` respectively. Use an SSH tunnel or an authenticated reverse proxy; do
+not expose the monitoring UIs publicly.
+
 The one-shot `migrate` service runs `prisma migrate deploy` before the API
 containers start. Run the seed only for a new demo/staging database, from a
 machine with the backend dev dependencies:
 
 ```sh
 cd backend
-$env:DATABASE_URL = "postgresql://..."
+export DATABASE_URL="postgresql://..."
 npx prisma migrate deploy
 npm run db:seed
 ```
@@ -262,6 +323,15 @@ Recommended baseline:
   `noeviction`; S3/R2 for uploads.
 - Centralized logs, metrics, uptime checks, and error tracking.
 
+`deploy/render.production.yaml` is a starting blueprint for this model: two web
+instances, a dedicated worker, a shared environment group, `preDeployCommand`
+migrations (`RUN_MIGRATIONS_ON_BOOT=false`), and S3 uploads. It uses the direct
+Neon URL so pre-deploy migrations work without Prisma `directUrl`; switch to a
+pooled app URL only after adding `directUrl` support (or run migrations solely
+through the CI `migrate-production` job). Apply it as a separate Render
+Blueprint, replace the domain, and fill every `sync: false` value. Keep
+`ENABLE_JOBS=false` on web instances and `true` only on the worker.
+
 The free Render/Netlify path in `DEPLOYMENT.md` is not this topology. It has a
 single free instance, sleeps after inactivity, has ephemeral storage, and no
 managed HA database.
@@ -274,8 +344,16 @@ managed HA database.
 - [ ] Cookies are `HttpOnly`, `Secure` in production, and scoped to the refresh
       route; `SameSite=Lax` works with the same-origin proxy.
 - [ ] CORS allows only the production origin(s); no localhost in production.
-- [ ] Rate limits at the edge and in the app. The app limiter is per-instance;
-      for a single global limit across replicas, back it with Redis.
+- [ ] Rate limits at the edge and in the app. The app limiter is Redis-backed
+      when `REDIS_URL` is set, so replicas share counters; confirm
+      `RATE_LIMIT_STORE` is not forced to `memory` in production.
+- [ ] Client IP is derived from Netlify/Cloudflare/nginx headers; verify
+      `TRUST_PROXY_HOPS` and that spoofed headers cannot bypass limits.
+- [ ] The origin is not directly reachable from the internet, or it validates
+      the CDN source (Cloudflare Tunnel/worker, a firewall, or Render inbound
+      IP rules on Scale/Enterprise). Otherwise client-IP headers are spoofable.
+- [ ] Containers run read-only where practical with dropped capabilities and
+      `no-new-privileges`.
 - [ ] Upload size/type validation, private buckets, signed URLs, and malware
       scanning if user files are accepted.
 - [ ] Database and Redis are not publicly exposed; use private networking.
@@ -285,6 +363,7 @@ managed HA database.
       applicable legal/compliance requirements reviewed by the business.
 - [ ] Remove or rotate demo accounts before public use.
 - [ ] Dependency and container image scanning in CI.
+- [ ] Alertmanager has a real receiver and a tested notification path.
 - [ ] A content security policy is deferred because Razorpay/Jitsi may require
       third-party scripts/frames; add and test a CSP before enforcing it.
 
@@ -306,7 +385,12 @@ managed HA database.
   access.
 - **Observability**: scrape `/metrics` internally per API replica; ship logs to
   a central store; alert on 5xx rate, latency, readiness failures, queue depth,
-  database connections, disk, and certificate expiry.
+  database connections, disk, and certificate expiry. The monitoring profile
+  runs Prometheus, Alertmanager, and Grafana; configure a real Alertmanager
+  receiver and add dashboards before relying on it.
+- **Load testing**: run `.github/workflows/loadtest.yml` (k6) against a staging
+  environment with realistic booking/search traffic. Free Render/Neon tiers are
+  not valid capacity benchmarks.
 - **Runbooks**: document deploy, rollback, restore, certificate renewal, secret
   rotation, and incident response.
 
@@ -329,18 +413,22 @@ traffic before choosing replica counts and instance sizes.
 
 ## 9. CI/CD for production
 
-The current workflow validates the app and the free-demo deployment. A real
-production pipeline should:
+The current workflow validates the app, builds/scans immutable images, validates
+the read-only edge, optionally runs production migrations, deploys the free
+demo, and runs live smoke tests. It still does not deploy the self-hosted stack
+or roll replicas. A real production pipeline should:
 
-1. Build and scan immutable images tagged with the commit SHA.
+1. Build and scan immutable images tagged with the commit SHA. GHCR push is
+   implemented; Trivy is currently non-blocking until the baseline is clean.
 2. Run backend/frontend tests and migrations in a staging database.
 3. Run `prisma migrate deploy` once against production during a controlled
-   release.
+   release (`migrate-production` job, using `PROD_DATABASE_URL`).
 4. Roll API replicas one at a time behind the load balancer.
-5. Run smoke tests against the public URL.
+5. Run smoke tests against the public URL (`smoke` job).
 6. Keep the previous image tag for rollback; automate rollback on failed
    readiness/smoke checks.
-7. Deploy the worker separately from the API.
+7. Deploy the worker separately from the API (`RENDER_WORKER_DEPLOY_HOOK_URL`
+   or the worker service in `deploy/render.production.yaml`).
 
 Do not run migrations from every API replica at startup in a multi-replica
 deployment.
@@ -368,14 +456,19 @@ deployment.
   provide automated off-host backups/PITR by themselves.
 - Redis has no password in the reference Compose stack; it is isolated on a
   private Docker network. Add TLS/auth for multi-host or managed deployments.
-- The application rate limiter stores counters in memory per process. The edge
-  limit is shared per edge instance, but a globally consistent API limit needs
-  a Redis-backed store.
-- Sentry/OpenTelemetry, a Grafana dashboard, and automated backup timers are not
-  included as running services.
-- CI does not deploy the self-hosted stack; it only validates/builds images and
-  deploys the free demo.
-- No load test or capacity benchmark has been run.
+- Alertmanager ships with a placeholder receiver and Grafana ships with only a
+  Prometheus datasource, not a dashboard. Configure both before relying on
+  paging or visual dashboards.
+- Sentry/OpenTelemetry and automated backup timers are not included as running
+  services.
+- CI does not deploy the self-hosted stack; it validates/builds images and
+  deploys the free demo. Trivy findings are currently non-blocking.
+- A k6 workflow exists, but no staging capacity benchmark has been completed;
+  treat free-tier results as smoke tests, not capacity data.
+- The free demo trusts `X-NF-Client-Connection-IP` to recover the visitor IP
+  behind Netlify. A direct request to the public Render URL can spoof that
+  header, so the demo must not handle real data; restrict the production origin
+  as described in the security checklist.
 - CSP is intentionally not enforced because of third-party payment/video
   integrations.
 

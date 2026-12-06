@@ -55,6 +55,9 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
+      - name: Audit production dependencies
+        run: npm audit --omit=dev --audit-level=critical
+
       - name: Generate Prisma client
         run: npx prisma generate
 
@@ -92,6 +95,9 @@ jobs:
 
       - name: Install dependencies
         run: npm ci
+
+      - name: Audit production dependencies
+        run: npm audit --omit=dev --audit-level=critical
 
       - name: Lint
         run: npm run lint
@@ -147,6 +153,15 @@ jobs:
       - name: Build runtime image
         run: docker build --target runtime -t doctor-appointment-backend:${{ github.sha }} .
 
+      - name: Scan runtime image
+        uses: aquasecurity/trivy-action@v0.33.1
+        with:
+          image-ref: doctor-appointment-backend:${{ github.sha }}
+          format: table
+          severity: CRITICAL,HIGH
+          ignore-unfixed: true
+          exit-code: '0'
+
       - name: Build migration image
         run: docker build --target migrate -t doctor-appointment-backend-migrate:${{ github.sha }} .
 
@@ -167,6 +182,28 @@ jobs:
             --add-host api-2:127.0.0.1 \
             -v "$PWD/backend/nginx/certs:/etc/nginx/certs:ro" \
             doctor-appointment-edge:${{ github.sha }} nginx -t
+
+      - name: Smoke-test read-only edge container
+        working-directory: .
+        run: |
+          docker run -d --name edge-smoke --read-only \
+            --tmpfs /var/cache/nginx:rw,noexec,nosuid,size=64m \
+            --tmpfs /var/run:rw,noexec,nosuid,size=8m \
+            --tmpfs /var/log/nginx:rw,noexec,nosuid,size=16m \
+            --cap-drop ALL --cap-add CHOWN --cap-add SETGID --cap-add SETUID \
+            --security-opt no-new-privileges:true \
+            -p 18443:443 \
+            -v "$PWD/backend/nginx/certs:/etc/nginx/certs:ro" \
+            doctor-appointment-edge:${{ github.sha }}
+          trap 'docker logs edge-smoke; docker rm -f edge-smoke' EXIT
+          for attempt in $(seq 1 15); do
+            if curl -kfsS https://localhost:18443/ >/dev/null; then
+              echo "read-only edge is serving"
+              exit 0
+            fi
+            sleep 2
+          done
+          exit 1
 
       - name: Apply migrations
         run: |
@@ -208,7 +245,6 @@ jobs:
 
       - name: Log in to GHCR
         if: github.event_name == 'push' && github.ref == 'refs/heads/main'
-        continue-on-error: true
         uses: docker/login-action@v3
         with:
           registry: ghcr.io
@@ -217,7 +253,6 @@ jobs:
 
       - name: Push image
         if: github.event_name == 'push' && github.ref == 'refs/heads/main'
-        continue-on-error: true
         run: |
           image="ghcr.io/$(echo '${{ github.repository }}' | tr '[:upper:]' '[:lower:]')/backend"
           docker tag doctor-appointment-backend:${{ github.sha }} "$image:${{ github.sha }}"
@@ -225,8 +260,48 @@ jobs:
           docker push "$image:${{ github.sha }}"
           docker push "$image:latest"
 
+  migrate-production:
+    needs: [backend, frontend]
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+
+    defaults:
+      run:
+        working-directory: backend
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+          cache-dependency-path: backend/package-lock.json
+
+      - name: Check production database secret
+        id: check
+        env:
+          PROD_DATABASE_URL: ${{ secrets.PROD_DATABASE_URL }}
+        run: |
+          if [ -z "$PROD_DATABASE_URL" ]; then
+            echo "skip=true" >> "$GITHUB_OUTPUT"
+            echo "::warning::PROD_DATABASE_URL is not set; skipping release migration (keep RUN_MIGRATIONS_ON_BOOT=true)."
+          else
+            echo "skip=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Install dependencies
+        if: steps.check.outputs.skip == 'false'
+        run: npm ci
+
+      - name: Apply production migrations
+        if: steps.check.outputs.skip == 'false'
+        env:
+          DATABASE_URL: ${{ secrets.PROD_DATABASE_URL }}
+        run: npx prisma migrate deploy
+
   deploy-backend:
-    needs: [backend, frontend, docker]
+    needs: [backend, frontend, docker, migrate-production]
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
 
@@ -234,6 +309,7 @@ jobs:
       - name: Trigger Render deploy
         env:
           RENDER_DEPLOY_HOOK_URL: ${{ secrets.RENDER_DEPLOY_HOOK_URL }}
+          RENDER_WORKER_DEPLOY_HOOK_URL: ${{ secrets.RENDER_WORKER_DEPLOY_HOOK_URL }}
         run: |
           if [ -z "$RENDER_DEPLOY_HOOK_URL" ]; then
             echo "::warning::Missing repository secret RENDER_DEPLOY_HOOK_URL; skipping Render deploy"
@@ -244,3 +320,75 @@ jobs:
             *\?*) sep="&" ;;
           esac
           curl -fsS -X POST "${RENDER_DEPLOY_HOOK_URL}${sep}ref=${GITHUB_SHA}"
+
+          if [ -n "$RENDER_WORKER_DEPLOY_HOOK_URL" ]; then
+            wsep="?"
+            case "$RENDER_WORKER_DEPLOY_HOOK_URL" in
+              *\?*) wsep="&" ;;
+            esac
+            curl -fsS -X POST "${RENDER_WORKER_DEPLOY_HOOK_URL}${wsep}ref=${GITHUB_SHA}"
+          fi
+
+  smoke:
+    needs: [deploy-backend]
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+
+    defaults:
+      run:
+        working-directory: backend
+
+    env:
+      SMOKE_BASE_URL: ${{ vars.SMOKE_BASE_URL || 'https://doctor-appointment-api-kxfy.onrender.com' }}
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+          cache-dependency-path: backend/package-lock.json
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Wait for API readiness
+        run: |
+          for attempt in $(seq 1 30); do
+            if curl -fsS --max-time 10 "$SMOKE_BASE_URL/health/ready"; then
+              exit 0
+            fi
+            sleep 10
+          done
+          echo "API did not become ready in time"
+          exit 1
+
+      - name: Run live smoke checks
+        env:
+          SMOKE_EMAIL: ${{ vars.SMOKE_EMAIL || 'patient@example.com' }}
+          SMOKE_PASSWORD: ${{ vars.SMOKE_PASSWORD || 'Patient123!' }}
+        run: npm run smoke:live
+
+      - name: Smoke the Netlify proxy
+        run: |
+          body=$(curl -fsS --max-time 30 "https://medlyn.netlify.app/api/v1/clinics")
+          echo "$body" | grep -q '"success":true'
+
+  security:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Secret scan
+        run: |
+          GITLEAKS_VERSION=8.24.3
+          curl -sSfL \
+            "https://github.com/gitleaks/gitleaks/releases/download/v${GITLEAKS_VERSION}/gitleaks_${GITLEAKS_VERSION}_linux_x64.tar.gz" \
+            | tar -xz -C /usr/local/bin gitleaks
+          gitleaks detect --source . --redact --verbose

@@ -17,6 +17,12 @@ if (env.ENABLE_JOBS) {
     .catch((e) => logger.error(`Failed to start workers: ${(e as Error).message}`));
 }
 
+if (env.NODE_ENV === 'production' && env.STORAGE_DRIVER === 'local') {
+  logger.warn(
+    'STORAGE_DRIVER=local uses instance-local disk: uploads are lost on restart and are not shared across replicas. Set STORAGE_DRIVER=s3 for production.',
+  );
+}
+
 const server = app.listen(env.PORT, () => {
   logger.info(`Server listening on http://localhost:${env.PORT} (${env.NODE_ENV})`);
 });

@@ -10,8 +10,9 @@ services:
     # build needs TypeScript + the Prisma CLI. --include=dev keeps them.
     buildCommand: npm ci --include=dev && npx prisma generate && npm run build
     # Render's free plan has no pre-deploy command, so migrations run at boot.
-    # prisma migrate deploy is idempotent.
-    startCommand: npx prisma migrate deploy && npm start
+    # On a scaled (paid) deployment set RUN_MIGRATIONS_ON_BOOT=false and run
+    # `prisma migrate deploy` once per release from CI instead.
+    startCommand: if [ "${RUN_MIGRATIONS_ON_BOOT:-true}" = "false" ]; then npm start; else npx prisma migrate deploy && npm start; fi
     healthCheckPath: /health/ready
     # Deploys are triggered by GitHub Actions only after CI passes.
     autoDeployTrigger: off
@@ -30,6 +31,10 @@ services:
         value: "20"
       - key: LOG_LEVEL
         value: info
+      # Free demo: one instance, migrations at boot are safe. Set false and run
+      # migrations as a release step when scaling to multiple instances.
+      - key: RUN_MIGRATIONS_ON_BOOT
+        value: "true"
 
       # Neon (or another managed Postgres) direct connection string.
       - key: DATABASE_URL

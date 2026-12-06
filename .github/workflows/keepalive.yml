@@ -1,0 +1,27 @@
+name: Keep-alive
+
+# Render free instances sleep after ~15 minutes, and Netlify proxy rewrites
+# time out at 26 seconds. A cold Render start can exceed that, so keep the API
+# warm. GitHub scheduled workflows are best-effort and may be delayed; for
+# guaranteed uptime use a paid always-on instance or an external uptime monitor.
+on:
+  schedule:
+    - cron: '*/10 * * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  ping:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Warm the Render API
+        run: |
+          curl -fsS --retry 3 --retry-delay 5 --max-time 90 \
+            "https://doctor-appointment-api-kxfy.onrender.com/health" || true
+
+      - name: Warm the Netlify proxy
+        run: |
+          curl -fsS --retry 2 --retry-delay 5 --max-time 60 \
+            "https://medlyn.netlify.app/api/v1/clinics" > /dev/null || true

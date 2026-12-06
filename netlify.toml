@@ -1,6 +1,7 @@
 [build]
-  # Used when Netlify builds from Git (the GitHub Action deploys a prebuilt dist).
-  command = "cd frontend && npm ci && npm run build"
+  # Used when Netlify builds from Git. Lint and tests run here so a broken
+  # frontend cannot publish even if a separate backend CI job fails.
+  command = "cd frontend && npm ci && npm run lint && npm test && npm run build"
   publish = "frontend/dist"
 
 [build.environment]
