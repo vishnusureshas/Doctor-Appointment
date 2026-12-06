@@ -236,7 +236,11 @@ jobs:
           RENDER_DEPLOY_HOOK_URL: ${{ secrets.RENDER_DEPLOY_HOOK_URL }}
         run: |
           if [ -z "$RENDER_DEPLOY_HOOK_URL" ]; then
-            echo "Missing repository secret RENDER_DEPLOY_HOOK_URL"
-            exit 1
+            echo "::warning::Missing repository secret RENDER_DEPLOY_HOOK_URL; skipping Render deploy"
+            exit 0
           fi
-          curl -fsS -X POST "$RENDER_DEPLOY_HOOK_URL?ref=$GITHUB_SHA"
+          sep="?"
+          case "$RENDER_DEPLOY_HOOK_URL" in
+            *\?*) sep="&" ;;
+          esac
+          curl -fsS -X POST "${RENDER_DEPLOY_HOOK_URL}${sep}ref=${GITHUB_SHA}"
