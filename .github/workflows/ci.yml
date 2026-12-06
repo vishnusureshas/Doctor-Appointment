@@ -128,28 +128,29 @@ jobs:
       # and the /api proxy), so it must be present for the CLI deploy.
       - uses: actions/checkout@v4
 
-      - name: Check Netlify secrets
-        id: check
+      # A skipped deploy must not look like a success: a green run that
+      # silently published nothing is what left production on a stale bundle.
+      - name: Require Netlify secrets
         env:
           NETLIFY_AUTH_TOKEN: ${{ secrets.NETLIFY_AUTH_TOKEN }}
           NETLIFY_SITE_ID: ${{ secrets.NETLIFY_SITE_ID }}
         run: |
-          if [ -z "$NETLIFY_AUTH_TOKEN" ] || [ -z "$NETLIFY_SITE_ID" ]; then
-            echo "skip=true" >> "$GITHUB_OUTPUT"
-            echo "::warning::NETLIFY_AUTH_TOKEN or NETLIFY_SITE_ID is not set; skipping frontend deploy."
-          else
-            echo "skip=false" >> "$GITHUB_OUTPUT"
+          missing=""
+          [ -z "$NETLIFY_AUTH_TOKEN" ] && missing="NETLIFY_AUTH_TOKEN"
+          [ -z "$NETLIFY_SITE_ID" ] && missing="${missing:+$missing, }NETLIFY_SITE_ID"
+          if [ -n "$missing" ]; then
+            echo "::error::Frontend deploy cannot run; missing repository secret(s): $missing"
+            echo "Add them under Settings > Secrets and variables > Actions, then re-run this job."
+            exit 1
           fi
 
       - name: Download tested build artifact
-        if: steps.check.outputs.skip == 'false'
         uses: actions/download-artifact@v4
         with:
           name: frontend-dist
           path: frontend/dist
 
       - name: Deploy to Netlify
-        if: steps.check.outputs.skip == 'false'
         env:
           NETLIFY_AUTH_TOKEN: ${{ secrets.NETLIFY_AUTH_TOKEN }}
           NETLIFY_SITE_ID: ${{ secrets.NETLIFY_SITE_ID }}
@@ -162,7 +163,6 @@ jobs:
       # Fails loudly if the new bundle is not live or the API proxy broke,
       # instead of leaving a stale/partially configured site in production.
       - name: Verify the deployed site
-        if: steps.check.outputs.skip == 'false'
         env:
           NETLIFY_AUTH_TOKEN: ${{ secrets.NETLIFY_AUTH_TOKEN }}
           NETLIFY_SITE_ID: ${{ secrets.NETLIFY_SITE_ID }}
