@@ -35,12 +35,10 @@ services:
       - key: DATABASE_URL
         sync: false
 
-      # Free Render Key Value instance created below (Redis-compatible).
+      # Render allows only one free Key Value per account (already used by
+      # erp-redis), so provide an external Redis URL instead (e.g. Upstash).
       - key: REDIS_URL
-        fromService:
-          type: keyvalue
-          name: doctor-appointment-kv
-          property: connectionString
+        sync: false
 
       # Netlify production URL, e.g. https://doctor-appointment-web.netlify.app
       - key: CORS_ORIGINS
@@ -73,8 +71,10 @@ services:
       - key: SMS_PROVIDER
         value: none
 
+      # Jobs use BullMQ (blocking connections); keep off with a serverless
+      # Redis such as Upstash. Set true only with a dedicated Redis.
       - key: ENABLE_JOBS
-        value: "true"
+        value: "false"
 
       # Jitsi public rooms work with no credentials.
       - key: VIDEO_PROVIDER
@@ -91,9 +91,3 @@ services:
       - key: UPLOAD_DIR
         value: uploads
 
-  - type: keyvalue
-    name: doctor-appointment-kv
-    plan: free
-    region: singapore
-    ipAllowList: []
-    maxmemoryPolicy: noeviction
