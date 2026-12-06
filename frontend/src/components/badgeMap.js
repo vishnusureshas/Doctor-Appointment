@@ -1,0 +1,27 @@
+export const STATUS_TONE = {
+  PENDING_PAYMENT: 'amber',
+  CONFIRMED: 'green',
+  COMPLETED: 'slate',
+  CANCELLED_BY_PATIENT: 'red',
+  CANCELLED_BY_DOCTOR: 'red',
+  RESCHEDULED: 'blue',
+  NO_SHOW: 'red',
+  EXPIRED: 'slate',
+  PENDING: 'amber',
+  VERIFIED: 'green',
+  REJECTED: 'red',
+  SUSPENDED: 'red',
+  SUCCESS: 'green',
+  FAILED: 'red',
+  REFUND_PENDING: 'amber',
+  REFUNDED: 'green',
+  PARTIALLY_REFUNDED: 'amber',
+  PAID: 'green',
+  PROCESSING: 'blue',
+  DRAFT: 'amber',
+  OPEN: 'amber',
+  IN_PROGRESS: 'blue',
+  RESOLVED: 'green',
+};
+
+export const statusTone = (status) => STATUS_TONE[status] ?? 'slate';

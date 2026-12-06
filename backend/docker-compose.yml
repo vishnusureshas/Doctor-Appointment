@@ -1,0 +1,52 @@
+services:
+  postgres:
+    image: postgres:15
+    environment:
+      POSTGRES_USER: app_user
+      POSTGRES_PASSWORD: app_password
+      POSTGRES_DB: doctor_appt
+    ports: ["5432:5432"]
+    volumes: [pgdata:/var/lib/postgresql/data]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U app_user -d doctor_appt"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  redis:
+    image: redis:7
+    ports: ["6379:6379"]
+
+  backend:
+    build: .
+    env_file: .env
+    environment:
+      # Inside the compose network "localhost" is the container itself —
+      # point DATABASE_URL at the postgres service instead.
+      DATABASE_URL: postgresql://app_user:app_password@postgres:5432/doctor_appt?schema=public
+      # Same for Redis: resolve the compose service by name, not localhost.
+      REDIS_URL: redis://redis:6379
+      # Workers run in the dedicated worker container (guide §37).
+      ENABLE_JOBS: "false"
+    ports: ["4000:4000"]
+    depends_on:
+      postgres: { condition: service_healthy }
+      redis: { condition: service_started }
+    command: sh -c "npx prisma migrate deploy && npm run dev"
+    volumes:
+      - ./uploads:/app/uploads
+
+  worker:
+    build: .
+    env_file: .env
+    environment:
+      DATABASE_URL: postgresql://app_user:app_password@postgres:5432/doctor_appt?schema=public
+      REDIS_URL: redis://redis:6379
+      ENABLE_JOBS: "true"
+    depends_on:
+      postgres: { condition: service_healthy }
+      redis: { condition: service_started }
+    command: node dist/server.js
+
+volumes:
+  pgdata:

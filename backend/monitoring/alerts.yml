@@ -1,0 +1,48 @@
+groups:
+  - name: backend
+    rules:
+      - alert: BackendDown
+        expr: up{job="backend"} == 0
+        for: 2m
+        labels:
+          severity: critical
+        annotations:
+          summary: Backend metrics endpoint is down
+          description: Prometheus cannot scrape the backend for more than 2 minutes.
+
+      - alert: HighHttp5xxRate
+        expr: |
+          (
+            sum(rate(http_requests_total{status=~"5.."}[5m]))
+            /
+            clamp_min(sum(rate(http_requests_total[5m])), 1)
+          ) > 0.05
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: Elevated 5xx response rate
+          description: More than 5% of requests have failed with 5xx for 5 minutes.
+
+      - alert: HighAverageLatency
+        expr: |
+          (
+            rate(http_request_duration_seconds_total[5m])
+            /
+            clamp_min(rate(http_request_duration_seconds_count[5m]), 1)
+          ) > 1
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: Average request latency above one second
+          description: Average HTTP request latency has exceeded 1s for 10 minutes.
+
+      - alert: NoHttpTraffic
+        expr: sum(rate(http_requests_total[10m])) == 0
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: No HTTP traffic recorded
+          description: The backend has served no requests for 10 minutes.

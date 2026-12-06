@@ -1,0 +1,72 @@
+import type { RequestHandler } from 'express';
+import { medicalRecordService } from '../services/medicalRecord.service';
+import { prisma } from '../config/prisma';
+import { verifyFileSignature, decodeKey, isSafeFileKey } from '../utils/signedUrl';
+import { createPrivateFileUrl, readPrivateFile } from '../utils/storage';
+import { ok } from '../utils/response';
+import { requireAuth } from '../utils/request';
+import { Errors } from '../utils/errors';
+
+// Private files (guide §35.2): ownership check -> short-lived signed URL;
+// the download endpoint re-verifies the signature. No permanent public URLs.
+
+async function assertFileAccess(
+  userId: string,
+  role: string,
+  fileKey: string,
+): Promise<boolean> {
+  // Doctor verification documents (§17): owner doctor or admins only.
+  if (fileKey.startsWith('doctors/')) {
+    const doctorId = fileKey.split('/')[1];
+    const doctor = await prisma.doctor.findUnique({ where: { id: doctorId } });
+    if (doctor?.userId === userId) return true;
+    return role === 'ADMIN' || role === 'SUPER_ADMIN';
+  }
+  // Patient medical records (§26).
+  if (fileKey.startsWith('records/')) {
+    if (role === 'ADMIN' || role === 'SUPER_ADMIN') return true; // audited admin access
+    return medicalRecordService.canAccessFile(userId, role, fileKey);
+  }
+  return false;
+}
+
+export const fileController = {
+  signedUrl: (async (req, res, next) => {
+    try {
+      const auth = requireAuth(req);
+      const fileKey = decodeKey(req.params.fileKey);
+      if (!isSafeFileKey(fileKey)) throw Errors.notFound('File');
+      if (!(await assertFileAccess(auth.userId, auth.role, fileKey))) throw Errors.forbidden();
+      ok(res, 'Signed URL', await createPrivateFileUrl(fileKey));
+    } catch (e) {
+      next(e);
+    }
+  }) as RequestHandler,
+
+  download: (async (req, res, next) => {
+    try {
+      const fileKey = decodeKey(req.params.fileKey);
+      const exp = String(req.query.exp ?? '');
+      const sig = String(req.query.sig ?? '');
+      if (!isSafeFileKey(fileKey) || !verifyFileSignature(fileKey, exp, sig)) {
+        return res
+          .status(403)
+          .json({ success: false, message: 'Invalid or expired link', code: 'FORBIDDEN', errors: [] });
+      }
+      const file = await readPrivateFile(fileKey);
+      if (!file) {
+        return res
+          .status(404)
+          .json({ success: false, message: 'File not found', code: 'NOT_FOUND', errors: [] });
+      }
+      if (file.sizeBytes !== undefined) {
+        res.setHeader('Content-Length', String(file.sizeBytes));
+      }
+      res.setHeader('Content-Type', file.contentType);
+      res.setHeader('Cache-Control', 'private, no-store');
+      file.stream.pipe(res);
+    } catch (e) {
+      next(e);
+    }
+  }) as RequestHandler,
+};

@@ -1,0 +1,99 @@
+services:
+  - type: web
+    name: doctor-appointment-api
+    runtime: node
+    plan: free
+    region: singapore
+    branch: main
+    rootDir: backend
+    # NODE_ENV=production makes npm omit devDependencies by default, but the
+    # build needs TypeScript + the Prisma CLI. --include=dev keeps them.
+    buildCommand: npm ci --include=dev && npx prisma generate && npm run build
+    # Render's free plan has no pre-deploy command, so migrations run at boot.
+    # prisma migrate deploy is idempotent.
+    startCommand: npx prisma migrate deploy && npm start
+    healthCheckPath: /health/ready
+    # Deploys are triggered by GitHub Actions only after CI passes.
+    autoDeployTrigger: off
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: NODE_VERSION
+        value: "20"
+      - key: TRUST_PROXY_HOPS
+        value: "1"
+      - key: DEFAULT_TIMEZONE
+        value: Asia/Kolkata
+      - key: DEFAULT_CURRENCY
+        value: INR
+      - key: DEFAULT_SLOT_DURATION
+        value: "20"
+      - key: LOG_LEVEL
+        value: info
+
+      # Neon (or another managed Postgres) direct connection string.
+      - key: DATABASE_URL
+        sync: false
+
+      # Free Render Key Value instance created below (Redis-compatible).
+      - key: REDIS_URL
+        fromService:
+          type: keyvalue
+          name: doctor-appointment-kv
+          property: connectionString
+
+      # Netlify production URL, e.g. https://doctor-appointment-web.netlify.app
+      - key: CORS_ORIGINS
+        sync: false
+      - key: APP_URL
+        sync: false
+
+      - key: JWT_ACCESS_SECRET
+        generateValue: true
+      - key: JWT_REFRESH_SECRET
+        generateValue: true
+      - key: JWT_ACCESS_TTL
+        value: 15m
+      - key: JWT_REFRESH_TTL
+        value: 30d
+      - key: FILE_SIGNING_SECRET
+        generateValue: true
+
+      - key: PAYMENT_GATEWAY
+        value: razorpay
+      - key: PAYMENT_MODE
+        value: test_sandbox
+      - key: PAYMENT_WEBHOOK_SECRET
+        generateValue: true
+      - key: PAYOUT_PROVIDER
+        value: manual
+
+      # Free web services cannot send SMTP on ports 25/465/587. Leave email
+      # unconfigured; in-app notifications still work.
+      - key: SMS_PROVIDER
+        value: none
+
+      - key: ENABLE_JOBS
+        value: "true"
+
+      # Jitsi public rooms work with no credentials.
+      - key: VIDEO_PROVIDER
+        value: jitsi
+      - key: VIDEO_BASE_URL
+        value: https://meet.jit.si
+      - key: VIDEO_ROOM_PREFIX
+        value: doctor-appt
+
+      # Local disk is ephemeral on Render. For real uploads configure S3/R2
+      # (see DEPLOYMENT.md) and change this to s3.
+      - key: STORAGE_DRIVER
+        value: local
+      - key: UPLOAD_DIR
+        value: uploads
+
+  - type: keyvalue
+    name: doctor-appointment-kv
+    plan: free
+    region: singapore
+    ipAllowList: []
+    maxmemoryPolicy: noeviction

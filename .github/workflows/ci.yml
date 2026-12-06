@@ -1,0 +1,270 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+  packages: write
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  backend:
+    runs-on: ubuntu-latest
+
+    services:
+      postgres:
+        image: postgres:15
+        env:
+          POSTGRES_USER: app_user
+          POSTGRES_PASSWORD: app_password
+          POSTGRES_DB: doctor_appt
+        ports:
+          - '5432:5432'
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 12
+      redis:
+        image: redis:7
+        ports:
+          - '6379:6379'
+
+    defaults:
+      run:
+        working-directory: backend
+
+    env:
+      DATABASE_URL: postgresql://app_user:app_password@localhost:5432/doctor_appt?schema=public
+      REDIS_URL: redis://localhost:6379
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+          cache-dependency-path: backend/package-lock.json
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Generate Prisma client
+        run: npx prisma generate
+
+      - name: Typecheck
+        run: npm run typecheck
+
+      - name: Tests
+        run: npm test
+
+      - name: Build
+        run: npm run build
+
+      - name: Validate migrations
+        run: npx prisma migrate deploy
+
+  frontend:
+    runs-on: ubuntu-latest
+
+    defaults:
+      run:
+        working-directory: frontend
+
+    env:
+      # Production calls the API through the Netlify proxy, same-origin.
+      VITE_API_URL: /api/v1
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Lint
+        run: npm run lint
+
+      - name: Tests
+        run: npm test
+
+      - name: Build
+        run: npm run build
+
+      - name: Upload build artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: frontend-dist
+          path: frontend/dist
+          if-no-files-found: error
+
+  docker:
+    needs: backend
+    runs-on: ubuntu-latest
+
+    services:
+      postgres:
+        image: postgres:15
+        env:
+          POSTGRES_USER: app_user
+          POSTGRES_PASSWORD: app_password
+          POSTGRES_DB: doctor_appt
+        ports:
+          - '5432:5432'
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 12
+      redis:
+        image: redis:7
+        ports:
+          - '6379:6379'
+
+    defaults:
+      run:
+        working-directory: backend
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: docker/setup-buildx-action@v3
+
+      - name: Build runtime image
+        run: docker build --target runtime -t doctor-appointment-backend:${{ github.sha }} .
+
+      - name: Build migration image
+        run: docker build --target migrate -t doctor-appointment-backend-migrate:${{ github.sha }} .
+
+      - name: Build edge image
+        working-directory: .
+        run: docker build -f deploy/nginx/Dockerfile -t doctor-appointment-edge:${{ github.sha }} .
+
+      - name: Validate edge Nginx config
+        working-directory: .
+        run: |
+          mkdir -p backend/nginx/certs
+          openssl req -x509 -nodes -newkey rsa:2048 -days 1 \
+            -keyout backend/nginx/certs/privkey.pem \
+            -out backend/nginx/certs/fullchain.pem \
+            -subj "/CN=localhost"
+          docker run --rm \
+            --add-host api-1:127.0.0.1 \
+            --add-host api-2:127.0.0.1 \
+            -v "$PWD/backend/nginx/certs:/etc/nginx/certs:ro" \
+            doctor-appointment-edge:${{ github.sha }} nginx -t
+
+      - name: Apply migrations
+        run: |
+          docker run --rm --network host \
+            -e DATABASE_URL="postgresql://app_user:app_password@localhost:5432/doctor_appt?schema=public" \
+            doctor-appointment-backend-migrate:${{ github.sha }}
+
+      - name: Start container
+        run: |
+          docker run -d --name backend-smoke --network host \
+            -e NODE_ENV=production \
+            -e PORT=4000 \
+            -e DATABASE_URL="postgresql://app_user:app_password@localhost:5432/doctor_appt?schema=public" \
+            -e REDIS_URL="redis://localhost:6379" \
+            -e JWT_ACCESS_SECRET="ci_access_secret_32_characters_minimum" \
+            -e JWT_REFRESH_SECRET="ci_refresh_secret_32_characters_minimum" \
+            -e FILE_SIGNING_SECRET="ci_file_signing_secret_32_characters_minimum" \
+            -e PAYMENT_WEBHOOK_SECRET="ci_webhook_secret_32_characters_minimum" \
+            -e PAYMENT_MODE=test_sandbox \
+            -e CORS_ORIGINS="https://app.example.com" \
+            -e APP_URL="https://app.example.com" \
+            -e ENABLE_JOBS=false \
+            doctor-appointment-backend:${{ github.sha }}
+
+      - name: Health check
+        run: |
+          for attempt in $(seq 1 30); do
+            if curl -fsS http://localhost:4000/health/ready; then
+              exit 0
+            fi
+            sleep 2
+          done
+          docker logs backend-smoke
+          exit 1
+
+      - name: Stop container
+        if: always()
+        run: docker rm -f backend-smoke || true
+
+      - name: Log in to GHCR
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Push image
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        run: |
+          image="ghcr.io/$(echo '${{ github.repository }}' | tr '[:upper:]' '[:lower:]')/backend"
+          docker tag doctor-appointment-backend:${{ github.sha }} "$image:${{ github.sha }}"
+          docker tag doctor-appointment-backend:${{ github.sha }} "$image:latest"
+          docker push "$image:${{ github.sha }}"
+          docker push "$image:latest"
+
+  deploy-backend:
+    needs: [backend, frontend, docker]
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Trigger Render deploy
+        env:
+          RENDER_DEPLOY_HOOK_URL: ${{ secrets.RENDER_DEPLOY_HOOK_URL }}
+        run: |
+          if [ -z "$RENDER_DEPLOY_HOOK_URL" ]; then
+            echo "Missing repository secret RENDER_DEPLOY_HOOK_URL"
+            exit 1
+          fi
+          curl -fsS -X POST "$RENDER_DEPLOY_HOOK_URL?ref=$GITHUB_SHA"
+
+  deploy-frontend:
+    needs: [backend, frontend, docker]
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: frontend-dist
+          path: frontend/dist
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      - name: Deploy to Netlify
+        env:
+          NETLIFY_AUTH_TOKEN: ${{ secrets.NETLIFY_AUTH_TOKEN }}
+          NETLIFY_SITE_ID: ${{ secrets.NETLIFY_SITE_ID }}
+        run: |
+          if [ -z "$NETLIFY_AUTH_TOKEN" ] || [ -z "$NETLIFY_SITE_ID" ]; then
+            echo "Missing NETLIFY_AUTH_TOKEN or NETLIFY_SITE_ID repository secret"
+            exit 1
+          fi
+          npx --yes netlify-cli@latest deploy \
+            --prod \
+            --dir=frontend/dist \
+            --site="$NETLIFY_SITE_ID" \
+            --auth="$NETLIFY_AUTH_TOKEN" \
+            --message="CI deploy $GITHUB_SHA"

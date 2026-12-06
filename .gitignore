@@ -1,0 +1,26 @@
+# Local environment files (never commit real secrets)
+.env
+.env.*
+!.env.example
+!frontend/.env.example
+!backend/.env.example
+
+# Dependencies and build output
+node_modules/
+dist/
+coverage/
+
+# Runtime data
+backend/uploads/
+backend/backups/
+backend/logs/
+backend/nginx/certs/*
+!backend/nginx/certs/.gitkeep
+backend/nginx/certbot/*
+!backend/nginx/certbot/.gitkeep
+*.log
+
+# Editors / OS
+.vscode/
+.DS_Store
+Thumbs.db

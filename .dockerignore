@@ -1,0 +1,16 @@
+.git
+.gitignore
+**/node_modules
+**/dist
+**/coverage
+**/.env
+**/.env.*
+**/uploads
+**/backups
+**/logs
+backend/nginx/certs
+backend/nginx/certbot
+**/*.log
+backend/tests
+frontend/tests
+.vscode

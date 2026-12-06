@@ -1,0 +1,229 @@
+x-logging: &default-logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
+x-api: &api
+  build:
+    context: .
+    target: runtime
+  image: doctor-appointment-backend:prod
+  env_file: .env
+  environment:
+    NODE_ENV: production
+    DATABASE_URL: postgresql://${POSTGRES_USER:-app_user}:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB:-doctor_appt}?schema=public&connection_limit=10&pool_timeout=20
+    REDIS_URL: redis://redis:6379
+    ENABLE_JOBS: "false"
+    TRUST_PROXY_HOPS: "1"
+    CORS_ORIGINS: ${PUBLIC_APP_URL:?set PUBLIC_APP_URL}
+    APP_URL: ${PUBLIC_APP_URL:?set PUBLIC_APP_URL}
+  expose:
+    - "4000"
+  volumes:
+    - uploads:/app/uploads
+  depends_on:
+    migrate:
+      condition: service_completed_successfully
+    postgres:
+      condition: service_healthy
+    redis:
+      condition: service_healthy
+  healthcheck:
+    test:
+      [
+        "CMD",
+        "node",
+        "-e",
+        "fetch('http://127.0.0.1:4000/health/ready').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))",
+      ]
+    interval: 20s
+    timeout: 5s
+    start_period: 30s
+    retries: 3
+  restart: unless-stopped
+  init: true
+  stop_grace_period: 20s
+  mem_limit: 512m
+  security_opt:
+    - no-new-privileges:true
+  networks:
+    - app
+    - data
+  logging: *default-logging
+
+services:
+  postgres:
+    image: postgres:15
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-app_user}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD}
+      POSTGRES_DB: ${POSTGRES_DB:-doctor_appt}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    shm_size: 256mb
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-app_user} -d ${POSTGRES_DB:-doctor_appt}"]
+      interval: 5s
+      timeout: 5s
+      retries: 12
+    restart: unless-stopped
+    stop_grace_period: 30s
+    mem_limit: 512m
+    security_opt:
+      - no-new-privileges:true
+    networks:
+      - data
+    logging: *default-logging
+
+  redis:
+    image: redis:7
+    command: ["redis-server", "--appendonly", "yes", "--maxmemory", "200mb", "--maxmemory-policy", "noeviction"]
+    volumes:
+      - redisdata:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+    restart: unless-stopped
+    stop_grace_period: 10s
+    mem_limit: 256m
+    security_opt:
+      - no-new-privileges:true
+    networks:
+      - data
+    logging: *default-logging
+
+  migrate:
+    build:
+      context: .
+      target: migrate
+    image: doctor-appointment-backend-migrate:prod
+    env_file: .env
+    environment:
+      DATABASE_URL: postgresql://${POSTGRES_USER:-app_user}:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB:-doctor_appt}?schema=public
+    depends_on:
+      postgres:
+        condition: service_healthy
+    restart: "no"
+    networks:
+      - data
+    logging: *default-logging
+
+  api-1:
+    <<: *api
+    container_name: doctor-api-1
+
+  api-2:
+    <<: *api
+    container_name: doctor-api-2
+
+  worker:
+    build:
+      context: .
+      target: runtime
+    image: doctor-appointment-backend:prod
+    command: ["npm", "run", "start:worker"]
+    env_file: .env
+    environment:
+      NODE_ENV: production
+      DATABASE_URL: postgresql://${POSTGRES_USER:-app_user}:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB:-doctor_appt}?schema=public&connection_limit=5&pool_timeout=20
+      REDIS_URL: redis://redis:6379
+      ENABLE_JOBS: "true"
+      WORKER_HEALTH_PORT: "4001"
+      TRUST_PROXY_HOPS: "0"
+      CORS_ORIGINS: ${PUBLIC_APP_URL:?set PUBLIC_APP_URL}
+      APP_URL: ${PUBLIC_APP_URL:?set PUBLIC_APP_URL}
+    volumes:
+      - uploads:/app/uploads
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "node",
+          "-e",
+          "fetch('http://127.0.0.1:4001/health/ready').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))",
+        ]
+      interval: 20s
+      timeout: 5s
+      start_period: 30s
+      retries: 3
+    restart: unless-stopped
+    init: true
+    stop_grace_period: 20s
+    mem_limit: 512m
+    security_opt:
+      - no-new-privileges:true
+    networks:
+      - app
+      - data
+    logging: *default-logging
+
+  nginx:
+    build:
+      context: ..
+      dockerfile: deploy/nginx/Dockerfile
+      args:
+        VITE_API_URL: /api/v1
+    image: doctor-appointment-edge:prod
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./nginx/certs:/etc/nginx/certs:ro
+      - ./nginx/certbot:/var/www/certbot
+    depends_on:
+      api-1:
+        condition: service_started
+      api-2:
+        condition: service_started
+    restart: unless-stopped
+    stop_grace_period: 10s
+    mem_limit: 128m
+    security_opt:
+      - no-new-privileges:true
+    networks:
+      - app
+    logging: *default-logging
+
+  prometheus:
+    image: prom/prometheus:v2.55.1
+    profiles: ["monitoring"]
+    command:
+      - --config.file=/etc/prometheus/prometheus.yml
+      - --storage.tsdb.path=/prometheus
+    volumes:
+      - ./monitoring/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - ./monitoring/alerts.yml:/etc/prometheus/alerts.yml:ro
+      - promdata:/prometheus
+    depends_on:
+      api-1:
+        condition: service_started
+      api-2:
+        condition: service_started
+    restart: unless-stopped
+    mem_limit: 256m
+    security_opt:
+      - no-new-privileges:true
+    networks:
+      - app
+    logging: *default-logging
+
+volumes:
+  pgdata:
+  redisdata:
+  uploads:
+  promdata:
+
+networks:
+  app:
+  data:
+    internal: true
