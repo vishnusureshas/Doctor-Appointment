@@ -178,6 +178,7 @@ jobs:
             -keyout backend/nginx/certs/privkey.pem \
             -out backend/nginx/certs/fullchain.pem \
             -subj "/CN=localhost"
+          chmod 644 backend/nginx/certs/*.pem
           docker run --rm \
             --add-host api-1:127.0.0.1 \
             --add-host api-2:127.0.0.1 \
