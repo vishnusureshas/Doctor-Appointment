@@ -78,8 +78,8 @@ jobs:
         working-directory: frontend
 
     env:
-      # Production calls the API through the Netlify proxy, same-origin.
-      VITE_API_URL: /api/v1
+      # Tests mock absolute localhost URLs, so they need an absolute base.
+      VITE_API_URL: http://localhost:4000/api/v1
 
     steps:
       - uses: actions/checkout@v4
@@ -100,6 +100,9 @@ jobs:
         run: npm test
 
       - name: Build
+        # Production calls the API through the Netlify proxy, same-origin.
+        env:
+          VITE_API_URL: /api/v1
         run: npm run build
 
       - name: Upload build artifact
