@@ -153,14 +153,36 @@ jobs:
           name: frontend-dist
           path: frontend/dist
 
+      # Tells a rejected token apart from a CLI problem; the job log cannot be
+      # read from outside, so failures are surfaced as annotations instead.
+      - name: Check Netlify token
+        env:
+          NETLIFY_AUTH_TOKEN: ${{ secrets.NETLIFY_AUTH_TOKEN }}
+        run: |
+          code=$(curl -sS --max-time 30 -o /dev/null -w '%{http_code}' \
+            -H "Authorization: Bearer $NETLIFY_AUTH_TOKEN" \
+            https://api.netlify.com/api/v1/user)
+          echo "netlify api status=$code"
+          if [ "$code" != "200" ]; then
+            echo "::error::NETLIFY_AUTH_TOKEN was rejected by Netlify (HTTP $code); generate a new personal access token and update the secret."
+            exit 1
+          fi
+
       - name: Deploy to Netlify
         env:
           NETLIFY_AUTH_TOKEN: ${{ secrets.NETLIFY_AUTH_TOKEN }}
         run: |
-          npx --yes netlify-cli@17 deploy \
-            --prod \
-            --dir=frontend/dist \
-            --message "ci ${GITHUB_SHA}"
+          set -o pipefail
+          if npx --yes netlify-cli@17 deploy \
+               --prod \
+               --dir=frontend/dist \
+               --message "ci ${GITHUB_SHA}" 2>&1 | tee deploy.log; then
+            exit 0
+          fi
+          sed 's/\r$//' deploy.log | tail -n 12 | while IFS= read -r line; do
+            echo "::error::deploy: $line"
+          done
+          exit 1
 
       # Fails loudly if the new bundle is not live or the API proxy broke,
       # instead of leaving a stale/partially configured site in production.
