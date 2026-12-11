@@ -130,22 +130,22 @@ jobs:
 
       # A skipped deploy must not look like a success: a green run that
       # silently published nothing is what left production on a stale bundle.
-      - name: Require Netlify token
+      - name: Require Netlify secrets
         env:
           NETLIFY_AUTH_TOKEN: ${{ secrets.NETLIFY_AUTH_TOKEN }}
-          NETLIFY_SITE_ID_SECRET: ${{ secrets.NETLIFY_SITE_ID }}
+          NETLIFY_SITE_ID: ${{ secrets.NETLIFY_SITE_ID }}
         run: |
           if [ -z "$NETLIFY_AUTH_TOKEN" ]; then
             echo "::error::Frontend deploy cannot run; missing repository secret NETLIFY_AUTH_TOKEN"
             echo "Add it under Settings > Secrets and variables > Actions, then re-run this job."
             exit 1
           fi
-          # A site ID only identifies the site; it is not a credential (it is
-          # visible in Netlify's own URLs), so it falls back to the linked site
-          # instead of blocking a deploy on a second secret.
-          site_id="${NETLIFY_SITE_ID_SECRET:-da4ffcbe-20fd-4426-a1dd-83db7f490ec8}"
-          echo "NETLIFY_SITE_ID=$site_id" >> "$GITHUB_ENV"
-          echo "deploying to $site_id"
+          if [ -z "$NETLIFY_SITE_ID" ]; then
+            echo "::error::Frontend deploy cannot run; missing repository secret NETLIFY_SITE_ID"
+            echo "Add the Netlify project's ID (Site configuration > General > Project ID) as NETLIFY_SITE_ID."
+            exit 1
+          fi
+          echo "deploying to $NETLIFY_SITE_ID"
 
       - name: Download tested build artifact
         uses: actions/download-artifact@v4
@@ -171,10 +171,12 @@ jobs:
       - name: Deploy to Netlify
         env:
           NETLIFY_AUTH_TOKEN: ${{ secrets.NETLIFY_AUTH_TOKEN }}
+          NETLIFY_SITE_ID: ${{ secrets.NETLIFY_SITE_ID }}
         run: |
           set -o pipefail
           if npx --yes netlify-cli@17 deploy \
                --prod \
+               --site="$NETLIFY_SITE_ID" \
                --dir=frontend/dist \
                --message "ci ${GITHUB_SHA}" 2>&1 | tee deploy.log; then
             exit 0
@@ -189,6 +191,7 @@ jobs:
       - name: Verify the deployed site
         env:
           NETLIFY_AUTH_TOKEN: ${{ secrets.NETLIFY_AUTH_TOKEN }}
+          NETLIFY_SITE_ID: ${{ secrets.NETLIFY_SITE_ID }}
         run: |
           site=$(npx --yes netlify-cli@17 api getSite --data "{\"site_id\":\"$NETLIFY_SITE_ID\"}")
           base=$(echo "$site" | jq -r '.ssl_url')
