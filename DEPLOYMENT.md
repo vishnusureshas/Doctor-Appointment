@@ -247,8 +247,10 @@ S3_SERVER_SIDE_ENCRYPTION=none
 S3_SIGNED_URL_TTL_SECONDS=300
 ```
 
-If your provider supports SSE, use `AES256` instead of `none`. Signed file URLs
-remain relative (`/api/v1/files/...`), so they also go through the Netlify proxy.
+If your provider supports SSE, use `AES256` instead of `none`. In S3 mode the
+API returns a short-lived provider presigned URL (opened directly from the
+bucket); only local-disk mode returns a relative `/api/v1/files/...` URL that
+goes through the Netlify proxy.
 
 ---
 

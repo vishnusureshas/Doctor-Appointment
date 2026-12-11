@@ -107,16 +107,20 @@ export const refundService = {
     });
   },
 
-  list(filter: { patientId?: string; paymentId?: string } = {}, page = 1, limit = 20) {
+  async list(filter: { patientId?: string; paymentId?: string } = {}, page = 1, limit = 20) {
     const where = {
       ...(filter.paymentId ? { paymentId: filter.paymentId } : {}),
       ...(filter.patientId ? { payment: { patientId: filter.patientId } } : {}),
     };
-    return prisma.refund.findMany({
-      where,
-      orderBy: { requestedAt: 'desc' },
-      skip: (page - 1) * limit,
-      take: limit,
-    });
+    const [data, total] = await prisma.$transaction([
+      prisma.refund.findMany({
+        where,
+        orderBy: { requestedAt: 'desc' },
+        skip: (page - 1) * limit,
+        take: limit,
+      }),
+      prisma.refund.count({ where }),
+    ]);
+    return { data, total };
   },
 };

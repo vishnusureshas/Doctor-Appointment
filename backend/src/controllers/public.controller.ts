@@ -5,6 +5,7 @@ import { availabilityService } from '../services/availability.service';
 import { cmsService } from '../services/cms.service';
 import { getSetting } from '../services/settings.service';
 import { ok, paginate } from '../utils/response';
+import { parsePagination } from '../utils/query';
 
 const str = (v: unknown) => (typeof v === 'string' && v.length ? v : undefined);
 const num = (v: unknown) => (v !== undefined && v !== '' ? Number(v) : undefined);
@@ -13,8 +14,7 @@ export const publicDoctorController = {
   // GET /api/v1/doctors (§39.1)
   search: (async (req, res, next) => {
     try {
-      const page = Number(req.query.page ?? 1) || 1;
-      const limit = Math.min(Number(req.query.limit ?? 20) || 20, 100);
+      const { page, limit } = parsePagination(req.query);
       const { data, total } = await searchService.searchDoctors({
         search: str(req.query.search),
         specialization: str(req.query.specialization),

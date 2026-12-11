@@ -351,6 +351,7 @@ model RefreshSession {
   user User @relation(fields: [userId], references: [id])
 
   @@index([userId, revokedAt])
+  @@index([expiresAt])
   @@map("refresh_sessions")
 }
 
@@ -599,6 +600,7 @@ model Refund {
   appointment Appointment? @relation(fields: [appointmentId], references: [id])
 
   @@index([paymentId, status])
+  @@index([appointmentId])
   @@map("refunds")
 }
 
@@ -625,6 +627,7 @@ model DoctorEarning {
 
   @@index([doctorId, payoutStatus])
   @@index([payoutReference])
+  @@index([appointmentId])
   @@map("doctor_earnings")
 }
 
@@ -666,6 +669,7 @@ model PrescriptionItem {
 
   prescription Prescription @relation(fields: [prescriptionId], references: [id], onDelete: Cascade)
 
+  @@index([prescriptionId])
   @@map("prescription_items")
 }
 
@@ -684,6 +688,8 @@ model MedicalRecord {
   appointment Appointment? @relation(fields: [appointmentId], references: [id])
 
   @@index([patientId, type])
+  @@index([appointmentId])
+  @@index([doctorId])
   @@map("medical_records")
 }
 
@@ -706,6 +712,7 @@ model Review {
   doctor      Doctor      @relation(fields: [doctorId], references: [id])
 
   @@index([doctorId, status])
+  @@index([patientId])
   @@map("reviews")
 }
 
@@ -726,6 +733,8 @@ model Complaint {
   appointment Appointment? @relation(fields: [appointmentId], references: [id])
 
   @@index([status, priority])
+  @@index([createdBy])
+  @@index([appointmentId])
   @@map("complaints")
 }
 
@@ -758,6 +767,7 @@ model NotificationDelivery {
   notification Notification @relation(fields: [notificationId], references: [id], onDelete: Cascade)
 
   @@index([channel, status])
+  @@index([notificationId])
   @@map("notification_deliveries")
 }
 
@@ -799,6 +809,8 @@ model CouponRedemption {
 
   @@unique([couponId, appointmentId])
   @@index([couponId, userId])
+  @@index([userId])
+  @@index([appointmentId])
   @@map("coupon_redemptions")
 }
 
@@ -818,6 +830,7 @@ model AdminUser {
   user User      @relation(fields: [userId], references: [id])
   role AdminRole @relation(fields: [roleId], references: [id])
 
+  @@index([roleId])
   @@map("admin_users")
 }
 
@@ -851,6 +864,7 @@ model RolePermission {
   permission AdminPermission @relation(fields: [permissionId], references: [id])
 
   @@unique([roleId, permissionId])
+  @@index([permissionId])
   @@map("role_permissions")
 }
 
@@ -910,6 +924,7 @@ model PasswordResetToken {
   createdAt DateTime  @default(now()) @map("created_at")
 
   @@index([userId])
+  @@index([expiresAt])
   @@map("password_reset_tokens")
 }
 
@@ -922,5 +937,6 @@ model EmailVerificationToken {
   createdAt DateTime  @default(now()) @map("created_at")
 
   @@index([userId])
+  @@index([expiresAt])
   @@map("email_verification_tokens")
 }

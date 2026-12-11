@@ -24,6 +24,11 @@ function getClient(): S3Client {
       region: env.S3_REGION,
       ...(env.S3_ENDPOINT ? { endpoint: env.S3_ENDPOINT } : {}),
       forcePathStyle: env.S3_FORCE_PATH_STYLE,
+      // Many S3-compatible providers (R2, B2, older MinIO) do not implement the
+      // SDK's new default flexible checksums. Only send them when the operation
+      // actually requires them.
+      requestChecksumCalculation: 'WHEN_REQUIRED',
+      responseChecksumValidation: 'WHEN_REQUIRED',
       ...(env.S3_ACCESS_KEY && env.S3_SECRET_KEY
         ? {
             credentials: {

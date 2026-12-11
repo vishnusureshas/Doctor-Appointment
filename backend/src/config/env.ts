@@ -176,15 +176,37 @@ const schema = z.object({
     });
   }
 
-  if (
-    data.STORAGE_DRIVER === 's3' &&
-    (!data.S3_BUCKET || !data.S3_ACCESS_KEY || !data.S3_SECRET_KEY)
-  ) {
-    ctx.addIssue({
-      code: z.ZodIssueCode.custom,
-      path: ['STORAGE_DRIVER'],
-      message: 'S3 storage requires S3_BUCKET, S3_ACCESS_KEY and S3_SECRET_KEY',
-    });
+  if (data.STORAGE_DRIVER === 's3') {
+    if (!data.S3_BUCKET) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['S3_BUCKET'],
+        message: 'S3 storage requires S3_BUCKET',
+      });
+    }
+    if (!data.S3_REGION) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['S3_REGION'],
+        message: 'S3 storage requires S3_REGION (use "auto" for Cloudflare R2)',
+      });
+    }
+    // Either provide a key pair or leave both empty to use the AWS default
+    // credential chain (instance/container role, environment, shared config).
+    if (Boolean(data.S3_ACCESS_KEY) !== Boolean(data.S3_SECRET_KEY)) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['S3_ACCESS_KEY'],
+        message: 'Set both S3_ACCESS_KEY and S3_SECRET_KEY, or leave both empty for the default credential chain',
+      });
+    }
+    if (data.S3_SERVER_SIDE_ENCRYPTION === 'aws:kms' && !data.S3_KMS_KEY_ID) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['S3_KMS_KEY_ID'],
+        message: 'aws:kms encryption requires S3_KMS_KEY_ID',
+      });
+    }
   }
 });
 

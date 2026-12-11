@@ -1,6 +1,7 @@
 import type { RequestHandler } from 'express';
 import { appointmentService } from '../services/appointment.service';
 import { ok, paginate } from '../utils/response';
+import { parsePagination } from '../utils/query';
 import { requireAuth, requireProfileId } from '../utils/request';
 
 export const appointmentController = {
@@ -21,14 +22,10 @@ export const appointmentController = {
   listMine: (async (req, res, next) => {
     try {
       const auth = requireAuth(req);
-      const page = Number(req.query.page ?? 1) || 1;
-      const limit = Math.min(Number(req.query.limit ?? 20) || 20, 100);
+      const { page, limit } = parsePagination(req.query);
       const status = typeof req.query.status === 'string' ? req.query.status : undefined;
-      const data = await appointmentService.listForActor(auth, status);
-      // Lightweight in-process paging (list is scoped to the actor).
-      const total = data.length;
-      const paged = data.slice((page - 1) * limit, page * limit);
-      paginate(res, paged, total, page, limit, 'Appointments');
+      const { data, total } = await appointmentService.listForActor(auth, status, page, limit);
+      paginate(res, data, total, page, limit, 'Appointments');
     } catch (e) {
       next(e);
     }

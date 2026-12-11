@@ -3,6 +3,7 @@ import { authenticate, requireRole } from '../middleware/auth';
 import { refundService } from '../services/refund.service';
 import { prisma } from '../config/prisma';
 import { ok, paginate } from '../utils/response';
+import { parsePagination } from '../utils/query';
 import { requireProfileId } from '../utils/request';
 import { Errors } from '../utils/errors';
 
@@ -13,10 +14,13 @@ refundRoutes.use(authenticate, requireRole('PATIENT'));
 
 refundRoutes.get('/', async (req, res, next) => {
   try {
-    const page = Number(req.query.page ?? 1) || 1;
-    const limit = Math.min(Number(req.query.limit ?? 20) || 20, 100);
-    const data = await refundService.list({ patientId: requireProfileId(req) }, page, limit);
-    paginate(res, data, data.length, page, limit, 'Refunds');
+    const { page, limit } = parsePagination(req.query);
+    const { data, total } = await refundService.list(
+      { patientId: requireProfileId(req) },
+      page,
+      limit,
+    );
+    paginate(res, data, total, page, limit, 'Refunds');
   } catch (e) {
     next(e);
   }

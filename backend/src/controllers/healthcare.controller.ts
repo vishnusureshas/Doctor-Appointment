@@ -4,13 +4,10 @@ import { medicalRecordService } from '../services/medicalRecord.service';
 import { reviewService } from '../services/review.service';
 import { complaintService } from '../services/complaint.service';
 import { ok, paginate } from '../utils/response';
+import { parsePagination } from '../utils/query';
 import { requireAuth, requireProfileId } from '../utils/request';
 
-const paging = (req: { query: Record<string, unknown> }) => {
-  const page = Number(req.query.page ?? 1) || 1;
-  const limit = Math.min(Number(req.query.limit ?? 20) || 20, 100);
-  return { page, limit };
-};
+const paging = (req: { query: Record<string, unknown> }) => parsePagination(req.query);
 
 export const prescriptionController = {
   create: (async (req, res, next) => {

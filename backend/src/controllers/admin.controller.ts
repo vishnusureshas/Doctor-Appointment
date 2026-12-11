@@ -16,15 +16,12 @@ import { cmsService } from '../services/cms.service';
 import { setSetting } from '../services/settings.service';
 import { audit } from '../utils/audit';
 import { ok, paginate } from '../utils/response';
+import { parsePagination } from '../utils/query';
 import { requireAuth } from '../utils/request';
 import { Errors } from '../utils/errors';
 import { z } from 'zod';
 
-const paging = (req: { query: Record<string, unknown> }) => {
-  const page = Number(req.query.page ?? 1) || 1;
-  const limit = Math.min(Number(req.query.limit ?? 20) || 20, 100);
-  return { page, limit };
-};
+const paging = (req: { query: Record<string, unknown> }) => parsePagination(req.query);
 
 const str = (v: unknown) => (typeof v === 'string' ? v : undefined);
 
@@ -358,10 +355,7 @@ export const adminRefundController = {
   list: (async (req, res, next) => {
     try {
       const { page, limit } = paging(req);
-      const [data, total] = await Promise.all([
-        refundService.list({}, page, limit),
-        prisma.refund.count(),
-      ]);
+      const { data, total } = await refundService.list({}, page, limit);
       paginate(res, data, total, page, limit, 'Refunds');
     } catch (e) {
       next(e);

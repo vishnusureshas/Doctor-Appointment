@@ -4,6 +4,7 @@ import { authenticate } from '../middleware/auth';
 import { validate } from '../middleware/validate';
 import { notificationService } from '../services/notification.service';
 import { paginate } from '../utils/response';
+import { parsePagination } from '../utils/query';
 import { Errors } from '../utils/errors';
 
 const deviceTokenSchema = z.object({
@@ -51,8 +52,7 @@ notificationRoutes.delete('/device-tokens/:token', async (req, res, next) => {
 notificationRoutes.get('/', async (req, res, next) => {
   try {
     const auth = req.auth!;
-    const page = Number(req.query.page ?? 1) || 1;
-    const limit = Math.min(Number(req.query.limit ?? 20) || 20, 100);
+    const { page, limit } = parsePagination(req.query);
     const unreadOnly = req.query.unread === 'true';
     const { data, total } = await notificationService.list(auth.userId, page, limit, unreadOnly);
     paginate(res, data, total, page, limit, 'Notifications');

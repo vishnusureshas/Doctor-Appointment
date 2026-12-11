@@ -2,6 +2,7 @@ import type { RequestHandler } from 'express';
 import { earningService } from '../services/earning.service';
 import { dashboardService } from '../services/dashboard.service';
 import { ok, paginate } from '../utils/response';
+import { parsePagination } from '../utils/query';
 import { requireProfileId } from '../utils/request';
 
 export const earningController = {
@@ -15,8 +16,7 @@ export const earningController = {
 
   transactions: (async (req, res, next) => {
     try {
-      const page = Number(req.query.page ?? 1) || 1;
-      const limit = Math.min(Number(req.query.limit ?? 20) || 20, 100);
+      const { page, limit } = parsePagination(req.query);
       const { data, total } = await earningService.listTransactions(
         requireProfileId(req),
         page,

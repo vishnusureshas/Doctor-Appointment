@@ -41,8 +41,12 @@ envVarGroups:
         value: manual
       - key: STORAGE_DRIVER
         value: s3
+      # Path-style addressing works for AWS S3 and is required by most
+      # S3-compatible providers (Cloudflare R2, MinIO, B2).
       - key: S3_FORCE_PATH_STYLE
-        value: "false"
+        value: "true"
+      # AES256 works on AWS S3. Cloudflare R2 encrypts at rest automatically and
+      # rejects SSE-S3, so set this to "none" when using R2.
       - key: S3_SERVER_SIDE_ENCRYPTION
         value: AES256
 

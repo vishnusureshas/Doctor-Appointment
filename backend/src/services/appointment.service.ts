@@ -298,30 +298,48 @@ export const appointmentService = {
   async listForActor(
     actor: { userId: string; role: string; profileId?: string },
     status?: string,
-  ): Promise<unknown[]> {
+    page = 1,
+    limit = 20,
+  ): Promise<{ data: unknown[]; total: number }> {
+    const empty = { data: [] as unknown[], total: 0 };
+    const pagination = { skip: (page - 1) * limit, take: limit };
+    const statusFilter = status ? { status: status as never } : {};
+
     if (actor.role === 'PATIENT') {
-      if (!actor.profileId) return [];
-      return prisma.appointment.findMany({
-        where: { patientId: actor.profileId, ...(status ? { status: status as never } : {}) },
-        orderBy: [{ appointmentDate: 'desc' }, { startTime: 'desc' }],
-        include: {
-          doctor: { select: { id: true, fullName: true, clinicName: true } },
-          clinic: { select: { id: true, name: true, city: true } },
-          payment: { select: { id: true, status: true, amount: true } },
-        },
-      });
+      if (!actor.profileId) return empty;
+      const where = { patientId: actor.profileId, ...statusFilter };
+      const [data, total] = await prisma.$transaction([
+        prisma.appointment.findMany({
+          where,
+          orderBy: [{ appointmentDate: 'desc' }, { startTime: 'desc' }],
+          ...pagination,
+          include: {
+            doctor: { select: { id: true, fullName: true, clinicName: true } },
+            clinic: { select: { id: true, name: true, city: true } },
+            payment: { select: { id: true, status: true, amount: true } },
+          },
+        }),
+        prisma.appointment.count({ where }),
+      ]);
+      return { data, total };
     }
     if (actor.role === 'DOCTOR') {
-      if (!actor.profileId) return [];
-      return prisma.appointment.findMany({
-        where: { doctorId: actor.profileId, ...(status ? { status: status as never } : {}) },
-        orderBy: [{ appointmentDate: 'desc' }, { startTime: 'desc' }],
-        include: {
-          patient: { select: { id: true, fullName: true } },
-          clinic: { select: { id: true, name: true, city: true } },
-          payment: { select: { id: true, status: true, amount: true } },
-        },
-      });
+      if (!actor.profileId) return empty;
+      const where = { doctorId: actor.profileId, ...statusFilter };
+      const [data, total] = await prisma.$transaction([
+        prisma.appointment.findMany({
+          where,
+          orderBy: [{ appointmentDate: 'desc' }, { startTime: 'desc' }],
+          ...pagination,
+          include: {
+            patient: { select: { id: true, fullName: true } },
+            clinic: { select: { id: true, name: true, city: true } },
+            payment: { select: { id: true, status: true, amount: true } },
+          },
+        }),
+        prisma.appointment.count({ where }),
+      ]);
+      return { data, total };
     }
     throw Errors.forbidden();
   },

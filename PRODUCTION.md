@@ -90,8 +90,9 @@ deployment or as a reference for the edge configuration.
 - **Managed Redis**: BullMQ queues and rate-limit state. Use `noeviction` so
   queued jobs are not evicted. Enable TLS/auth in production.
 - **Object storage**: local uploads are not shared across hosts. Multi-node
-  deployments must use S3/R2-compatible storage. Signed URLs use
-  `FILE_SIGNING_SECRET`.
+  deployments must use S3/R2-compatible storage. Local-disk mode signs downloads
+  with `FILE_SIGNING_SECRET`; S3/R2 mode returns short-lived provider presigned
+  URLs instead.
 - **Observability**: metrics, structured logs, request IDs, error tracking,
   uptime checks, and alerts. The Compose monitoring profile includes Prometheus,
   Alertmanager, and Grafana with a provisioned Prometheus datasource. Add a real
