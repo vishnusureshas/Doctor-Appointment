@@ -36,4 +36,10 @@
     background-size: 34px 34px;
     mask-image: linear-gradient(to bottom right, black, transparent 78%);
   }
+
+  .bg-auth-aurora {
+    background-image:
+      radial-gradient(60% 55% at 15% 15%, rgba(56, 189, 248, 0.4), transparent 62%),
+      radial-gradient(55% 55% at 85% 82%, rgba(16, 185, 129, 0.35), transparent 62%);
+  }
 }

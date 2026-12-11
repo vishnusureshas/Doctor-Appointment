@@ -7,6 +7,7 @@ import AuthSplitLayout from '../../../components/AuthSplitLayout';
 import Button from '../../../components/Button';
 import Icon from '../../../components/icons';
 import Input from '../../../components/Input';
+import PasswordInput from '../components/PasswordInput';
 import { useRegisterDoctorMutation, useRegisterPatientMutation } from '../../../api/authApi';
 import { registerSchema } from '../../../validations/auth';
 import { handleApiError } from '../../../utils/errors';
@@ -28,6 +29,9 @@ const DOCTOR_POINTS = [
   'Track earnings, reviews, and payouts',
 ];
 
+const STRENGTH_LABELS = ['Weak', 'Fair', 'Good', 'Strong'];
+const STRENGTH_TONES = ['bg-rose-400', 'bg-amber-400', 'bg-sky-400', 'bg-emerald-400'];
+
 export default function Register() {
   const [role, setRole] = useState('PATIENT');
   const [sentTo, setSentTo] = useState(null);
@@ -36,6 +40,7 @@ export default function Register() {
   const {
     register,
     handleSubmit,
+    watch,
     formState: { errors },
   } = useForm({
     resolver: zodResolver(registerSchema),
@@ -44,6 +49,13 @@ export default function Register() {
 
   const loading = registeringPatient || registeringDoctor;
   const isDoctor = role === 'DOCTOR';
+  const passwordValue = watch('password') ?? '';
+  const strength = [
+    passwordValue.length >= 8,
+    passwordValue.length >= 12,
+    /[A-Z]/.test(passwordValue) && /[a-z]/.test(passwordValue),
+    /[^A-Za-z0-9]/.test(passwordValue),
+  ].filter(Boolean).length;
 
   const onSubmit = async (values) => {
     const payload = {
@@ -68,7 +80,7 @@ export default function Register() {
       <AuthSplitLayout
         eyebrow="Almost there"
         title="Check your email"
-        subtitle="Your account has been created."
+        subtitle="Your account has been created. One quick step and you are ready to go."
         asideTitle="One quick step to get started."
         asideDescription="Verify your email address to activate your account and unlock your care dashboard."
         asidePoints={[
@@ -82,15 +94,18 @@ export default function Register() {
           </Link>
         }
       >
-        <div className="rounded-2xl border border-brand-100 bg-brand-50/70 p-5">
-          <div className="flex items-start gap-3">
-            <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-2xl bg-white text-brand-600 shadow-sm">
-              <Icon name="mail" className="h-5 w-5" />
-            </span>
-            <p className="text-sm leading-6 text-slate-600">
-              We sent a verification link to{' '}
-              <span className="font-semibold text-slate-950">{sentTo}</span>. Verify your email to activate your
-              account.
+        <div className="text-center">
+          <span className="mx-auto flex h-14 w-14 items-center justify-center rounded-2xl bg-gradient-to-br from-brand-500 to-accent-500 text-white shadow-lg shadow-brand-500/25">
+            <Icon name="mail" className="h-6 w-6" />
+          </span>
+          <p className="mt-4 text-sm leading-6 text-slate-600">
+            We sent a verification link to{' '}
+            <span className="font-semibold text-slate-950">{sentTo}</span>.
+          </p>
+          <div className="mt-5 rounded-2xl border border-brand-100 bg-brand-50/70 p-4 text-left">
+            <p className="flex items-start gap-2.5 text-xs leading-5 text-slate-600">
+              <Icon name="shield" className="mt-0.5 h-4 w-4 shrink-0 text-brand-600" />
+              The link expires soon for your security. Check your spam folder if it does not arrive.
             </p>
           </div>
         </div>
@@ -129,15 +144,17 @@ export default function Register() {
                 type="button"
                 aria-pressed={active}
                 onClick={() => setRole(option.value)}
-                className={`flex items-center gap-2.5 rounded-2xl border p-2.5 text-left transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-500/40 focus-visible:ring-offset-2 ${
+                className={`relative flex items-center gap-2.5 rounded-2xl border p-3 text-left transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-500/40 focus-visible:ring-offset-2 ${
                   active
-                    ? 'border-brand-300 bg-brand-50/80 text-brand-900 shadow-sm'
+                    ? 'border-brand-300 bg-gradient-to-br from-brand-50 to-white shadow-soft ring-1 ring-brand-200'
                     : 'border-slate-200 bg-white text-slate-600 hover:border-slate-300 hover:bg-slate-50'
                 }`}
               >
                 <span
                   className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-xl ${
-                    active ? 'bg-brand-100 text-brand-700' : 'bg-slate-100 text-slate-500'
+                    active
+                      ? 'bg-gradient-to-br from-brand-500 to-brand-600 text-white shadow-sm shadow-brand-500/25'
+                      : 'bg-slate-100 text-slate-500'
                   }`}
                 >
                   <Icon name={option.icon} className="h-4 w-4" />
@@ -146,6 +163,11 @@ export default function Register() {
                   <span className="block text-sm font-semibold">{option.label}</span>
                   <span className="block truncate text-[11px] text-slate-500">{option.hint}</span>
                 </span>
+                {active ? (
+                  <span className="absolute right-2 top-2 flex h-4 w-4 items-center justify-center rounded-full bg-brand-600 text-white">
+                    <Icon name="check" className="h-2.5 w-2.5" />
+                  </span>
+                ) : null}
               </button>
             );
           })}
@@ -158,29 +180,75 @@ export default function Register() {
           </div>
         ) : null}
 
-        <Input label="Full name" autoComplete="name" error={errors.fullName?.message} {...register('fullName')} />
-        <Input label="Email" type="email" autoComplete="email" error={errors.email?.message} {...register('email')} />
+        <Input
+          label="Full name"
+          autoComplete="name"
+          placeholder="Dr. Alex Morgan"
+          leadingIcon={<Icon name="user" className="h-4 w-4" />}
+          error={errors.fullName?.message}
+          {...register('fullName')}
+        />
+        <Input
+          label="Email address"
+          type="email"
+          autoComplete="email"
+          placeholder="you@example.com"
+          leadingIcon={<Icon name="mail" className="h-4 w-4" />}
+          error={errors.email?.message}
+          {...register('email')}
+        />
 
         <div className="grid gap-3 sm:grid-cols-2">
-          <Input
-            label="Password"
-            type="password"
-            autoComplete="new-password"
-            hint="At least 8 characters"
-            error={errors.password?.message}
-            {...register('password')}
-          />
+          <div>
+            <PasswordInput
+              label="Password"
+              autoComplete="new-password"
+              placeholder="At least 8 characters"
+              error={errors.password?.message}
+              {...register('password')}
+            />
+            {passwordValue ? (
+              <div className="mt-2 space-y-1">
+                <div className="flex gap-1">
+                  {[0, 1, 2, 3].map((index) => (
+                    <span
+                      key={index}
+                      className={`h-1 flex-1 rounded-full transition-colors ${
+                        index < strength ? STRENGTH_TONES[strength - 1] : 'bg-slate-200'
+                      }`}
+                    />
+                  ))}
+                </div>
+                <p className="text-[11px] text-slate-500">
+                  Password strength:{' '}
+                  <span className="font-semibold text-slate-700">
+                    {STRENGTH_LABELS[strength - 1] ?? 'Very weak'}
+                  </span>
+                </p>
+              </div>
+            ) : null}
+          </div>
           <Input
             label="Phone (optional)"
             type="tel"
             autoComplete="tel"
+            placeholder="+91 98765 43210"
+            leadingIcon={<Icon name="phone" className="h-4 w-4" />}
             error={errors.phone?.message}
             {...register('phone')}
           />
         </div>
 
-        <Button type="submit" loading={loading} className="w-full focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-500/40 focus-visible:ring-offset-2">
+        <Button
+          type="submit"
+          loading={loading}
+          className="group w-full bg-gradient-to-r from-brand-600 to-brand-500 py-3 shadow-lg shadow-brand-600/25 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-500/40 focus-visible:ring-offset-2"
+        >
           Create {isDoctor ? 'doctor' : 'patient'} account
+          <Icon
+            name="arrowRight"
+            className="h-4 w-4 transition-transform group-hover:translate-x-0.5"
+          />
         </Button>
       </form>
     </AuthSplitLayout>

@@ -1,6 +1,9 @@
 import { forwardRef, useId } from 'react';
 
-const Input = forwardRef(function Input({ label, error, hint, id, className = '', ...rest }, ref) {
+const Input = forwardRef(function Input(
+  { label, error, hint, id, className = '', leadingIcon, trailing, ...rest },
+  ref,
+) {
   const autoId = useId();
   const inputId = id ?? rest.name ?? autoId;
 
@@ -11,15 +14,27 @@ const Input = forwardRef(function Input({ label, error, hint, id, className = ''
           {label}
         </label>
       ) : null}
-      <input
-        id={inputId}
-        ref={ref}
-        aria-invalid={error ? 'true' : undefined}
-        className={`w-full rounded-xl border bg-white px-3.5 py-2.5 text-sm text-slate-900 shadow-sm outline-none transition placeholder:text-slate-400 focus:border-brand-500 focus:ring-4 focus:ring-brand-100/70 ${
-          error ? 'border-red-400 focus:border-red-500 focus:ring-red-100' : 'border-slate-200'
-        } ${className}`}
-        {...rest}
-      />
+      <div className="relative">
+        {leadingIcon ? (
+          <span className="pointer-events-none absolute inset-y-0 left-0 flex items-center pl-3.5 text-slate-400">
+            {leadingIcon}
+          </span>
+        ) : null}
+        <input
+          id={inputId}
+          ref={ref}
+          aria-invalid={error ? 'true' : undefined}
+          className={`w-full rounded-xl border bg-white py-2.5 text-sm text-slate-900 shadow-sm outline-none transition placeholder:text-slate-400 focus:border-brand-500 focus:ring-4 focus:ring-brand-100/70 ${
+            leadingIcon ? 'pl-10' : 'pl-3.5'
+          } ${trailing ? 'pr-11' : 'pr-3.5'} ${
+            error ? 'border-red-400 focus:border-red-500 focus:ring-red-100' : 'border-slate-200'
+          } ${className}`}
+          {...rest}
+        />
+        {trailing ? (
+          <span className="absolute inset-y-0 right-1.5 flex items-center">{trailing}</span>
+        ) : null}
+      </div>
       {error ? (
         <p className="text-xs text-red-600">{error}</p>
       ) : hint ? (

@@ -7,6 +7,7 @@ import AuthSplitLayout from '../../../components/AuthSplitLayout';
 import Button from '../../../components/Button';
 import Icon from '../../../components/icons';
 import Input from '../../../components/Input';
+import PasswordInput from '../components/PasswordInput';
 import { useLoginMutation } from '../../../api/authApi';
 import { setSession } from '../authSlice';
 import { loginSchema } from '../../../validations/auth';
@@ -82,11 +83,19 @@ export default function Login() {
           </div>
         ) : null}
 
-        <Input label="Email" type="email" autoComplete="email" error={errors.email?.message} {...register('email')} />
         <Input
+          label="Email"
+          type="email"
+          autoComplete="email"
+          placeholder="you@example.com"
+          leadingIcon={<Icon name="mail" className="h-4 w-4" />}
+          error={errors.email?.message}
+          {...register('email')}
+        />
+        <PasswordInput
           label="Password"
-          type="password"
           autoComplete="current-password"
+          placeholder="Enter your password"
           error={errors.password?.message}
           {...register('password')}
         />
@@ -108,9 +117,13 @@ export default function Login() {
           type="submit"
           loading={isLoading}
           disabled={suspended}
-          className="w-full focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-500/40 focus-visible:ring-offset-2"
+          className="group w-full bg-gradient-to-r from-brand-600 to-brand-500 py-3 shadow-lg shadow-brand-600/25 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-500/40 focus-visible:ring-offset-2"
         >
           Sign in
+          <Icon
+            name="arrowRight"
+            className="h-4 w-4 transition-transform group-hover:translate-x-0.5"
+          />
         </Button>
       </form>
     </AuthSplitLayout>
