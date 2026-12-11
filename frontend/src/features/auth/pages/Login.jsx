@@ -72,7 +72,7 @@ export default function Login() {
         </>
       }
     >
-      <form className="space-y-5" onSubmit={handleSubmit(onSubmit)} noValidate>
+      <form className="space-y-4" onSubmit={handleSubmit(onSubmit)} noValidate>
         {suspended ? (
           <div
             role="alert"
@@ -96,12 +96,20 @@ export default function Login() {
             <Icon name="lock" className="h-3.5 w-3.5" />
             Secure sign in
           </span>
-          <Link to="/forgot-password" className="text-sm font-semibold text-brand-600 hover:text-brand-700">
+          <Link
+            to="/forgot-password"
+            className="rounded-full text-sm font-semibold text-brand-600 transition hover:text-brand-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-500/40 focus-visible:ring-offset-2"
+          >
             Forgot password?
           </Link>
         </div>
 
-        <Button type="submit" loading={isLoading} disabled={suspended} className="w-full">
+        <Button
+          type="submit"
+          loading={isLoading}
+          disabled={suspended}
+          className="w-full focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-500/40 focus-visible:ring-offset-2"
+        >
           Sign in
         </Button>
       </form>

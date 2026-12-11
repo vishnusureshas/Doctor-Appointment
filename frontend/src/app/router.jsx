@@ -73,6 +73,10 @@ export const routes = [
     path: '/',
     element: <RootLayout />,
     children: [
+      // ---------- AUTH (full-screen split layout) ----------
+      { path: 'login', element: <Login /> },
+      { path: 'register', element: <Register /> },
+
       // ---------- PUBLIC (doc §43) ----------
       {
         element: <PublicLayout />,
@@ -82,8 +86,6 @@ export const routes = [
           { path: 'doctors/:id', element: <DoctorDetail /> },
           { path: 'clinics', element: <ClinicsDirectory /> },
           { path: 'clinics/:id', element: <ClinicDetail /> },
-          { path: 'login', element: <Login /> },
-          { path: 'register', element: <Register /> },
           { path: 'forgot-password', element: <ForgotPassword /> },
           { path: 'reset-password', element: <ResetPassword /> },
           { path: 'verify-email', element: <VerifyEmail /> },

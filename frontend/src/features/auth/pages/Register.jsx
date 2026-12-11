@@ -100,7 +100,7 @@ export default function Register() {
 
   return (
     <AuthSplitLayout
-      eyebrow="Create your account"
+      eyebrow="Get started"
       title="Create your account"
       subtitle="Choose the account type that fits you and start managing care in minutes."
       asideTitle={isDoctor ? 'Build the practice you want.' : 'Care that fits your life.'}
@@ -119,8 +119,8 @@ export default function Register() {
         </>
       }
     >
-      <form className="space-y-5" onSubmit={handleSubmit(onSubmit)} noValidate>
-        <div className="grid grid-cols-2 gap-3" role="group" aria-label="Account type">
+      <form className="space-y-4" onSubmit={handleSubmit(onSubmit)} noValidate>
+        <div className="grid grid-cols-2 gap-2.5" role="group" aria-label="Account type">
           {ROLES.map((option) => {
             const active = role === option.value;
             return (
@@ -129,7 +129,7 @@ export default function Register() {
                 type="button"
                 aria-pressed={active}
                 onClick={() => setRole(option.value)}
-                className={`flex items-center gap-3 rounded-2xl border p-3 text-left transition ${
+                className={`flex items-center gap-2.5 rounded-2xl border p-2.5 text-left transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-500/40 focus-visible:ring-offset-2 ${
                   active
                     ? 'border-brand-300 bg-brand-50/80 text-brand-900 shadow-sm'
                     : 'border-slate-200 bg-white text-slate-600 hover:border-slate-300 hover:bg-slate-50'
@@ -152,7 +152,7 @@ export default function Register() {
         </div>
 
         {isDoctor ? (
-          <div className="flex items-start gap-2.5 rounded-2xl border border-amber-200 bg-amber-50 px-3.5 py-3 text-xs leading-5 text-amber-800">
+          <div className="flex items-start gap-2.5 rounded-2xl border border-amber-200 bg-amber-50 px-3.5 py-2.5 text-xs leading-5 text-amber-800">
             <Icon name="shield" className="mt-0.5 h-4 w-4 shrink-0" />
             Doctor accounts can receive bookings after an admin verifies the profile.
           </div>
@@ -160,23 +160,26 @@ export default function Register() {
 
         <Input label="Full name" autoComplete="name" error={errors.fullName?.message} {...register('fullName')} />
         <Input label="Email" type="email" autoComplete="email" error={errors.email?.message} {...register('email')} />
-        <Input
-          label="Password"
-          type="password"
-          autoComplete="new-password"
-          hint="At least 8 characters"
-          error={errors.password?.message}
-          {...register('password')}
-        />
-        <Input
-          label="Phone (optional)"
-          type="tel"
-          autoComplete="tel"
-          error={errors.phone?.message}
-          {...register('phone')}
-        />
 
-        <Button type="submit" loading={loading} className="w-full">
+        <div className="grid gap-3 sm:grid-cols-2">
+          <Input
+            label="Password"
+            type="password"
+            autoComplete="new-password"
+            hint="At least 8 characters"
+            error={errors.password?.message}
+            {...register('password')}
+          />
+          <Input
+            label="Phone (optional)"
+            type="tel"
+            autoComplete="tel"
+            error={errors.phone?.message}
+            {...register('phone')}
+          />
+        </div>
+
+        <Button type="submit" loading={loading} className="w-full focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-500/40 focus-visible:ring-offset-2">
           Create {isDoctor ? 'doctor' : 'patient'} account
         </Button>
       </form>

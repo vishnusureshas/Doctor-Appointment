@@ -3,8 +3,8 @@ import { Link, useNavigate } from 'react-router-dom';
 import Button from '../../../components/Button';
 import Icon from '../../../components/icons';
 import Rating from '../../../components/Rating';
-import DoctorAvatar from '../../doctors/components/DoctorAvatar';
 import DoctorCard from '../../doctors/components/DoctorCard';
+import careTeam from '../../../assets/care-team.jpeg';
 import { useSearchDoctorsQuery } from '../../../api/doctorsApi';
 import { useGetSpecializationsQuery } from '../../../api/specializationsApi';
 import { unwrap, unwrapList } from '../../../utils/envelope';
@@ -160,103 +160,78 @@ function DoctorPreview({ doctor }) {
   const hasDoctor = Boolean(doctor?.id);
   const name = doctor?.fullName ?? 'Your next doctor';
   const specialty = doctor?.specializations?.[0]?.specialization?.name ?? 'Verified specialist';
-  const experience = doctor?.experienceYears != null ? `${doctor.experienceYears} yrs` : 'Verified';
   const fee =
     doctor?.consultationFee != null ? formatMoney(doctor.consultationFee, doctor.currency) : 'Flexible';
 
   return (
     <div className="relative mx-auto w-full max-w-md lg:max-w-none">
       <div className="absolute -inset-6 -z-10 rounded-[3rem] bg-gradient-to-br from-brand-500/15 via-transparent to-accent-500/15 blur-2xl" />
-      <div className="relative overflow-hidden rounded-[2.5rem] border border-white/70 bg-gradient-to-br from-brand-50 via-white to-accent-50 p-5 shadow-soft sm:p-7">
-        <div className="absolute -right-12 -top-12 h-44 w-44 rounded-full bg-brand-200/50 blur-2xl" />
-        <div className="absolute -bottom-14 -left-12 h-44 w-44 rounded-full bg-accent-200/50 blur-2xl" />
 
-        <div className="relative flex items-center justify-between gap-4">
-          <div>
-            <p className="text-[11px] font-semibold uppercase tracking-[0.2em] text-brand-600">Book in minutes</p>
-            <p className="mt-1 text-sm font-medium text-slate-600">Real-time availability</p>
-          </div>
-          <span className="inline-flex items-center gap-1.5 rounded-full border border-emerald-200 bg-emerald-50 px-2.5 py-1 text-xs font-medium text-emerald-700">
-            <span className="h-1.5 w-1.5 rounded-full bg-emerald-500" />
-            Verified
+      <div className="relative overflow-hidden rounded-[2.5rem] border border-white/10 bg-slate-950 shadow-lift">
+        <img
+          src={careTeam}
+          alt="Two verified doctors smiling"
+          className="h-[23rem] w-full object-cover object-[50%_22%] sm:h-[28rem] lg:h-[32rem]"
+        />
+        <div className="absolute inset-0 bg-gradient-to-t from-slate-950 via-slate-950/30 to-slate-950/5" />
+
+        <div className="absolute inset-x-0 top-0 flex items-start justify-between gap-3 p-5 sm:p-6">
+          <span className="inline-flex items-center gap-2 rounded-full border border-white/15 bg-white/10 px-3 py-1.5 text-xs font-medium text-white backdrop-blur">
+            <span className="h-1.5 w-1.5 rounded-full bg-emerald-400" />
+            Verified specialists
           </span>
+          {rating != null ? (
+            <span className="inline-flex items-center rounded-full bg-white/90 px-2.5 py-1 shadow-sm">
+              <Rating value={rating} count={doctor?.ratingCount} className="text-xs" />
+            </span>
+          ) : null}
         </div>
 
-        <div className="relative mt-5 rounded-3xl border border-slate-100 bg-white p-5 shadow-soft">
-          <div className="flex items-center gap-4">
-            <DoctorAvatar doctor={doctor ?? { fullName: name }} size="lg" />
-            <div className="min-w-0 flex-1">
-              <h3 className="truncate text-lg font-semibold text-slate-950">{name}</h3>
-              <p className="truncate text-sm text-slate-500">{specialty}</p>
-              {rating != null ? (
-                <Rating className="mt-1" value={rating} count={doctor?.ratingCount} />
-              ) : (
-                <p className="mt-1 inline-flex items-center gap-1.5 text-xs font-medium text-emerald-600">
-                  <Icon name="check" className="h-3.5 w-3.5" />
-                  Care team approved
+        <div className="absolute inset-x-0 bottom-0 p-4 sm:p-6">
+          <div className="rounded-3xl border border-white/15 bg-white/10 p-4 backdrop-blur-xl sm:p-5">
+            <div className="flex items-end justify-between gap-4">
+              <div className="min-w-0">
+                <p className="text-[10px] font-semibold uppercase tracking-[0.18em] text-white/60">
+                  Ready to help
                 </p>
-              )}
+                <h3 className="mt-1 truncate text-lg font-semibold text-white">{name}</h3>
+                <p className="truncate text-xs text-white/70">{specialty}</p>
+              </div>
+              <div className="shrink-0 text-right">
+                <p className="text-sm font-semibold text-white">{fee}</p>
+                <p className="text-[10px] text-white/60">per visit</p>
+              </div>
             </div>
-          </div>
 
-          <dl className="mt-5 grid grid-cols-2 gap-2 text-xs">
-            <div className="rounded-2xl bg-slate-50 px-3.5 py-3">
-              <dt className="text-slate-400">Experience</dt>
-              <dd className="mt-1 font-semibold text-slate-800">{experience}</dd>
+            <div className="mt-4 flex items-center gap-2">
+              <Link
+                to={hasDoctor ? `/doctors/${doctor.id}` : '/doctors'}
+                className="flex h-11 flex-1 items-center justify-center gap-2 rounded-xl bg-white text-sm font-semibold text-slate-950 transition hover:bg-brand-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/70 focus-visible:ring-offset-2 focus-visible:ring-offset-slate-950"
+              >
+                {hasDoctor ? 'Book appointment' : 'Find a doctor'}
+                <Icon name="arrowRight" className="h-4 w-4" />
+              </Link>
+              <span className="flex h-11 w-11 items-center justify-center rounded-xl border border-white/15 bg-white/10 text-white/80">
+                <Icon name="video" className="h-4 w-4" />
+              </span>
             </div>
-            <div className="rounded-2xl bg-slate-50 px-3.5 py-3">
-              <dt className="text-slate-400">Consultation</dt>
-              <dd className="mt-1 font-semibold text-slate-800">{fee}</dd>
-            </div>
-          </dl>
 
-          <div className="mt-4">
-            <p className="text-[11px] font-semibold uppercase tracking-[0.16em] text-slate-400">
-              Preferred time
+            <p className="mt-3 inline-flex items-center gap-1.5 text-[11px] text-white/60">
+              <Icon name="clock" className="h-3.5 w-3.5" />
+              In-person and video consultations
             </p>
-            <div className="mt-2 flex gap-2">
-              {['Morning', 'Afternoon', 'Evening'].map((slot, index) => (
-                <span
-                  key={slot}
-                  className={`flex-1 rounded-xl px-2 py-2 text-center text-xs font-medium ${
-                    index === 0 ? 'bg-brand-600 text-white shadow-sm' : 'bg-slate-50 text-slate-600'
-                  }`}
-                >
-                  {slot}
-                </span>
-              ))}
-            </div>
-          </div>
-
-          <Link
-            to={hasDoctor ? `/doctors/${doctor.id}` : '/doctors'}
-            className="mt-5 flex h-11 w-full items-center justify-center gap-2 rounded-xl bg-slate-950 text-sm font-semibold text-white transition hover:bg-slate-800 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-slate-900/30 focus-visible:ring-offset-2"
-          >
-            {hasDoctor ? 'Book appointment' : 'Find a doctor'}
-            <Icon name="arrowRight" className="h-4 w-4" />
-          </Link>
-        </div>
-
-        <div className="relative mt-4 flex items-center justify-between gap-3 rounded-2xl border border-white bg-white/70 px-4 py-3 backdrop-blur">
-          <div className="flex items-center gap-2 text-xs font-medium text-slate-600">
-            <Icon name="video" className="h-4 w-4 text-brand-600" />
-            Video &amp; in-person
-          </div>
-          <div className="flex items-center gap-2 text-xs font-medium text-slate-600">
-            <Icon name="clock" className="h-4 w-4 text-accent-600" />
-            30 min
           </div>
         </div>
       </div>
 
-      <div className="absolute -left-5 top-10 hidden animate-float rounded-2xl border border-white bg-white/90 p-3 shadow-soft backdrop-blur sm:block">
+      <div className="absolute -left-5 top-20 hidden animate-float rounded-2xl border border-white bg-white/90 p-3 shadow-soft backdrop-blur sm:block">
         <div className="flex items-center gap-2">
           <span className="flex h-8 w-8 items-center justify-center rounded-xl bg-emerald-50 text-emerald-600">
-            <Icon name="shield" className="h-4 w-4" />
+            <Icon name="calendar" className="h-4 w-4" />
           </span>
           <div>
-            <p className="text-xs font-semibold text-slate-900">Verified</p>
-            <p className="text-[10px] text-slate-500">Care team approved</p>
+            <p className="text-xs font-semibold text-slate-900">Same-day care</p>
+            <p className="text-[10px] text-slate-500">Book in minutes</p>
           </div>
         </div>
       </div>
