@@ -134,7 +134,7 @@ export default function Register() {
         </>
       }
     >
-      <form className="space-y-4" onSubmit={handleSubmit(onSubmit)} noValidate>
+      <form className="space-y-3" onSubmit={handleSubmit(onSubmit)} noValidate>
         <div className="grid grid-cols-2 gap-2.5" role="group" aria-label="Account type">
           {ROLES.map((option) => {
             const active = role === option.value;
@@ -144,14 +144,14 @@ export default function Register() {
                 type="button"
                 aria-pressed={active}
                 onClick={() => setRole(option.value)}
-                className={`relative flex items-center gap-2.5 rounded-2xl border p-3 text-left transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-500/40 focus-visible:ring-offset-2 ${
+                className={`relative flex items-center gap-2.5 rounded-xl border p-2.5 text-left transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-500/40 focus-visible:ring-offset-2 ${
                   active
                     ? 'border-brand-300 bg-gradient-to-br from-brand-50 to-white shadow-soft ring-1 ring-brand-200'
                     : 'border-slate-200 bg-white text-slate-600 hover:border-slate-300 hover:bg-slate-50'
                 }`}
               >
                 <span
-                  className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-xl ${
+                  className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-lg ${
                     active
                       ? 'bg-gradient-to-br from-brand-500 to-brand-600 text-white shadow-sm shadow-brand-500/25'
                       : 'bg-slate-100 text-slate-500'
@@ -161,11 +161,11 @@ export default function Register() {
                 </span>
                 <span className="min-w-0">
                   <span className="block text-sm font-semibold">{option.label}</span>
-                  <span className="block truncate text-[11px] text-slate-500">{option.hint}</span>
+                  <span className="block truncate text-[10px] text-slate-500">{option.hint}</span>
                 </span>
                 {active ? (
-                  <span className="absolute right-2 top-2 flex h-4 w-4 items-center justify-center rounded-full bg-brand-600 text-white">
-                    <Icon name="check" className="h-2.5 w-2.5" />
+                  <span className="absolute right-2 top-2 flex h-3.5 w-3.5 items-center justify-center rounded-full bg-brand-600 text-white">
+                    <Icon name="check" className="h-2 w-2" />
                   </span>
                 ) : null}
               </button>
@@ -174,29 +174,31 @@ export default function Register() {
         </div>
 
         {isDoctor ? (
-          <div className="flex items-start gap-2.5 rounded-2xl border border-amber-200 bg-amber-50 px-3.5 py-2.5 text-xs leading-5 text-amber-800">
-            <Icon name="shield" className="mt-0.5 h-4 w-4 shrink-0" />
+          <div className="flex items-start gap-2 rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-[11px] leading-4 text-amber-800">
+            <Icon name="shield" className="mt-0.5 h-3.5 w-3.5 shrink-0" />
             Doctor accounts can receive bookings after an admin verifies the profile.
           </div>
         ) : null}
 
-        <Input
-          label="Full name"
-          autoComplete="name"
-          placeholder="Dr. Alex Morgan"
-          leadingIcon={<Icon name="user" className="h-4 w-4" />}
-          error={errors.fullName?.message}
-          {...register('fullName')}
-        />
-        <Input
-          label="Email address"
-          type="email"
-          autoComplete="email"
-          placeholder="you@example.com"
-          leadingIcon={<Icon name="mail" className="h-4 w-4" />}
-          error={errors.email?.message}
-          {...register('email')}
-        />
+        <div className="grid gap-3 sm:grid-cols-2">
+          <Input
+            label="Full name"
+            autoComplete="name"
+            placeholder="Dr. Alex Morgan"
+            leadingIcon={<Icon name="user" className="h-4 w-4" />}
+            error={errors.fullName?.message}
+            {...register('fullName')}
+          />
+          <Input
+            label="Email address"
+            type="email"
+            autoComplete="email"
+            placeholder="you@example.com"
+            leadingIcon={<Icon name="mail" className="h-4 w-4" />}
+            error={errors.email?.message}
+            {...register('email')}
+          />
+        </div>
 
         <div className="grid gap-3 sm:grid-cols-2">
           <div>
@@ -208,7 +210,7 @@ export default function Register() {
               {...register('password')}
             />
             {passwordValue ? (
-              <div className="mt-2 space-y-1">
+              <div className="mt-1.5 space-y-1">
                 <div className="flex gap-1">
                   {[0, 1, 2, 3].map((index) => (
                     <span
@@ -219,7 +221,7 @@ export default function Register() {
                     />
                   ))}
                 </div>
-                <p className="text-[11px] text-slate-500">
+                <p className="text-[10px] text-slate-500">
                   Password strength:{' '}
                   <span className="font-semibold text-slate-700">
                     {STRENGTH_LABELS[strength - 1] ?? 'Very weak'}
@@ -242,7 +244,7 @@ export default function Register() {
         <Button
           type="submit"
           loading={loading}
-          className="group w-full bg-gradient-to-r from-brand-600 to-brand-500 py-3 shadow-lg shadow-brand-600/25 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-500/40 focus-visible:ring-offset-2"
+          className="group w-full bg-gradient-to-r from-brand-600 to-brand-500 py-2.5 shadow-lg shadow-brand-600/25 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-500/40 focus-visible:ring-offset-2"
         >
           Create {isDoctor ? 'doctor' : 'patient'} account
           <Icon
