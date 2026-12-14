@@ -3,6 +3,9 @@ import { z } from 'zod';
 
 const isProd = process.env.NODE_ENV === 'production';
 
+const DEV_FILE_SIGNING_SECRET = 'dev_file_signing_secret_change_me';
+const DEV_PAYMENT_WEBHOOK_SECRET = 'dev_webhook_secret_change_me';
+
 const schema = z.object({
   NODE_ENV: z.enum(['development', 'test', 'production']).default('development'),
   PORT: z.coerce.number().default(4000),
@@ -31,7 +34,7 @@ const schema = z.object({
   // Separate secret for short-lived private-file URLs. Never reuse a JWT key.
   FILE_SIGNING_SECRET: isProd
     ? z.string().min(32, 'FILE_SIGNING_SECRET must be at least 32 chars in production')
-    : z.string().min(16).default('dev_file_signing_secret_change_me'),
+    : z.string().min(16).default(DEV_FILE_SIGNING_SECRET),
 
   DEFAULT_TIMEZONE: z.string().default('Asia/Kolkata'),
   DEFAULT_CURRENCY: z.string().default('INR'),
@@ -44,7 +47,7 @@ const schema = z.object({
   PAYMENT_MODE: z.enum(['test_sandbox', 'live']).default(isProd ? 'live' : 'test_sandbox'),
   PAYMENT_KEY_ID: z.string().default(''),
   PAYMENT_KEY_SECRET: z.string().default(''),
-  PAYMENT_WEBHOOK_SECRET: z.string().default('dev_webhook_secret_change_me'),
+  PAYMENT_WEBHOOK_SECRET: z.string().default(DEV_PAYMENT_WEBHOOK_SECRET),
   RAZORPAY_API_BASE: z.string().url().default('https://api.razorpay.com/v1'),
 
   // Doctor payouts (guide §30). Manual mode settles the admin action locally;
@@ -144,11 +147,19 @@ const schema = z.object({
     });
   }
 
-  if (data.PAYMENT_WEBHOOK_SECRET === 'dev_webhook_secret_change_me') {
+  if (data.PAYMENT_WEBHOOK_SECRET === DEV_PAYMENT_WEBHOOK_SECRET) {
     ctx.addIssue({
       code: z.ZodIssueCode.custom,
       path: ['PAYMENT_WEBHOOK_SECRET'],
       message: 'Production PAYMENT_WEBHOOK_SECRET must not be the development default',
+    });
+  }
+
+  if (data.FILE_SIGNING_SECRET === DEV_FILE_SIGNING_SECRET) {
+    ctx.addIssue({
+      code: z.ZodIssueCode.custom,
+      path: ['FILE_SIGNING_SECRET'],
+      message: 'Production FILE_SIGNING_SECRET must not be the development default',
     });
   }
 
