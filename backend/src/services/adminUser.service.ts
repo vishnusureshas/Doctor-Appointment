@@ -235,17 +235,26 @@ export const adminUserService = {
   },
 
   async updateAdmin(
-    actorId: string,
+    actor: { userId: string; role: string },
     adminUserId: string,
     data: { fullName?: string; roleId?: string; isActive?: boolean },
   ) {
-    const existing = await prisma.adminUser.findUnique({ where: { id: adminUserId } });
+    const existing = await prisma.adminUser.findUnique({
+      where: { id: adminUserId },
+      include: { role: { select: { name: true } } },
+    });
     if (!existing) throw Errors.notFound('Admin user');
+
+    // §2.4 / Appendix A: admin account management is SUPER_ADMIN-only.
+    if (existing.role.name === 'SUPER_ADMIN' && actor.role !== 'SUPER_ADMIN') {
+      throw Errors.forbidden();
+    }
 
     let targetRoleName: string | undefined;
     if (data.roleId) {
       const role = await prisma.adminRole.findUnique({ where: { id: data.roleId } });
       if (!role) throw Errors.notFound('Admin role');
+      if (role.name === 'SUPER_ADMIN' && actor.role !== 'SUPER_ADMIN') throw Errors.forbidden();
       targetRoleName = role.name;
     }
 
@@ -272,7 +281,7 @@ export const adminUserService = {
       }
 
       await audit(
-        { actorId, action: 'ADMIN_UPDATED', resource: `admin_${adminUserId}`, resourceId: adminUserId, newValue: data },
+        { actorId: actor.userId, action: 'ADMIN_UPDATED', resource: `admin_${adminUserId}`, resourceId: adminUserId, newValue: data },
         tx,
       );
       return updated;

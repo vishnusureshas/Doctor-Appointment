@@ -83,9 +83,9 @@ complaintRoutes.use(authenticate);
 
 complaintRoutes.post(
   '/',
-  requireRole('PATIENT', 'DOCTOR'),
+  requireRole('PATIENT'),
   validate(createComplaintSchema),
   complaintController.create,
 );
-complaintRoutes.get('/', requireRole('PATIENT', 'DOCTOR'), complaintController.listOwn);
-complaintRoutes.get('/:id', requireRole('PATIENT', 'DOCTOR'), complaintController.getOwn);
+complaintRoutes.get('/', requireRole('PATIENT'), complaintController.listOwn);
+complaintRoutes.get('/:id', requireRole('PATIENT'), complaintController.getOwn);

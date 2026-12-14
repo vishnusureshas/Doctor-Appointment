@@ -4,6 +4,7 @@ export const STATUS_TONE = {
   COMPLETED: 'slate',
   CANCELLED_BY_PATIENT: 'red',
   CANCELLED_BY_DOCTOR: 'red',
+  CANCELLED_BY_ADMIN: 'red',
   RESCHEDULED: 'blue',
   NO_SHOW: 'red',
   EXPIRED: 'slate',

@@ -1,11 +1,17 @@
+import { useEffect, useMemo } from 'react';
 import { NavLink, Outlet, useNavigate } from 'react-router-dom';
 import { useDispatch, useSelector } from 'react-redux';
 import { useLogoutMutation } from '../api/authApi';
-import { useListNotificationsQuery } from '../api/notificationsApi';
+import {
+  useListNotificationsQuery,
+  useRegisterDeviceTokenMutation,
+  useUnregisterDeviceTokenMutation,
+} from '../api/notificationsApi';
 import { clearSession } from '../features/auth/authSlice';
 import { ROLE_HOME } from '../features/auth/roleHome';
 import { closeSidebar, toggleSidebar } from '../features/ui/uiSlice';
 import { clearSessionHint } from '../utils/sessionHint';
+import { getDeviceToken } from '../utils/deviceToken';
 
 // Shared authenticated shell (plan §5): sidebar nav + header + <Outlet/>.
 // Nav items mirror doc §43/§44/§45; hidden items are cosmetic only (§111).
@@ -15,13 +21,30 @@ export default function AppShell({ title, nav }) {
   const user = useSelector((s) => s.auth.user);
   const sidebarOpen = useSelector((s) => s.ui.sidebarOpen);
   const [logout] = useLogoutMutation();
+  const [registerDeviceToken] = useRegisterDeviceTokenMutation();
+  const [unregisterDeviceToken] = useUnregisterDeviceTokenMutation();
+  const deviceToken = useMemo(() => getDeviceToken(), []);
   const { data: notifications } = useListNotificationsQuery(
     { unread: true, limit: 1 },
     { skip: !user, pollingInterval: 30_000 },
   );
   const unreadCount = notifications?.pagination?.total ?? 0;
 
+  // Register this browser for push delivery once a user is signed in. Best
+  // effort: push is optional and must never block the UI.
+  useEffect(() => {
+    if (!user || !deviceToken) return;
+    registerDeviceToken({ token: deviceToken, platform: 'WEB' })
+      .unwrap()
+      .catch(() => undefined);
+  }, [user, deviceToken, registerDeviceToken]);
+
   const handleLogout = () => {
+    if (deviceToken) {
+      unregisterDeviceToken({ token: deviceToken })
+        .unwrap()
+        .catch(() => undefined);
+    }
     // Local-first: never let a slow/failed server call keep the user on the
     // dashboard. The request still runs best-effort to revoke the cookie.
     void logout();

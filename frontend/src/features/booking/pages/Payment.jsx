@@ -136,6 +136,17 @@ export default function Payment() {
     try {
       const response = await createOrder(paymentId).unwrap();
       const order = unwrap(response);
+      // Fully discounted booking: the backend confirmed it without a gateway.
+      if (order?.appointmentId) {
+        const doctorId = booking.doctorId;
+        dispatch(clearBooking());
+        toast.success('Booking confirmed');
+        navigate(`/patient/booking-success/${order.appointmentId}`, {
+          replace: true,
+          state: { doctorId },
+        });
+        return;
+      }
       if (order?.mode === 'test_sandbox' || order?.sandbox) {
         if (!order.sandbox?.txnId || !order.sandbox?.signature) {
           throw new Error('Sandbox payment details are missing.');

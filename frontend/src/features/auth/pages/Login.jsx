@@ -28,7 +28,7 @@ export default function Login() {
   const navigate = useNavigate();
   const location = useLocation();
   const [login, { isLoading }] = useLoginMutation();
-  const [suspended, setSuspended] = useState(false);
+  const [blocked, setBlocked] = useState(null);
   const {
     register,
     handleSubmit,
@@ -39,7 +39,7 @@ export default function Login() {
   });
 
   const onSubmit = async (values) => {
-    setSuspended(false);
+    setBlocked(null);
     try {
       const response = await login(values).unwrap();
       const session = unwrap(response);
@@ -51,7 +51,8 @@ export default function Login() {
       navigate(safeRedirect(target, session?.user?.role), { replace: true });
     } catch (error) {
       const payload = error?.data ?? error;
-      if (payload?.code === 'ACCOUNT_SUSPENDED') setSuspended(true);
+      if (payload?.code === 'ACCOUNT_SUSPENDED') setBlocked('suspended');
+      else if (payload?.code === 'ACCOUNT_INACTIVE') setBlocked('inactive');
       handleApiError(payload);
     }
   };
@@ -74,12 +75,14 @@ export default function Login() {
       }
     >
       <form className="space-y-4" onSubmit={handleSubmit(onSubmit)} noValidate>
-        {suspended ? (
+        {blocked ? (
           <div
             role="alert"
             className="rounded-2xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700"
           >
-            This account is suspended. Contact support for help.
+            {blocked === 'inactive'
+              ? 'This account is inactive. Contact support for help.'
+              : 'This account is suspended. Contact support for help.'}
           </div>
         ) : null}
 
@@ -116,7 +119,7 @@ export default function Login() {
         <Button
           type="submit"
           loading={isLoading}
-          disabled={suspended}
+          disabled={Boolean(blocked)}
           className="group w-full bg-gradient-to-r from-brand-600 to-brand-500 py-3 shadow-lg shadow-brand-600/25 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-500/40 focus-visible:ring-offset-2"
         >
           Sign in

@@ -16,37 +16,86 @@ services:
   redis:
     image: redis:7
     ports: ["6379:6379"]
+    volumes: [redisdata:/data]
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
 
   backend:
-    build: .
+    build:
+      context: .
+      # `build` keeps devDependencies (ts-node-dev, prisma CLI) and has src/dist.
+      # The `runtime` stage is production-only and cannot run `npm run dev`.
+      target: build
     env_file: .env
     environment:
       # Inside the compose network "localhost" is the container itself —
       # point DATABASE_URL at the postgres service instead.
+      PORT: "4000"
       DATABASE_URL: postgresql://app_user:app_password@postgres:5432/doctor_appt?schema=public
       # Same for Redis: resolve the compose service by name, not localhost.
       REDIS_URL: redis://redis:6379
       # Workers run in the dedicated worker container (guide §37).
       ENABLE_JOBS: "false"
     ports: ["4000:4000"]
+    init: true
     depends_on:
       postgres: { condition: service_healthy }
-      redis: { condition: service_started }
-    command: sh -c "npx prisma migrate deploy && npm run dev"
+      redis: { condition: service_healthy }
+    command: sh -c "npx prisma generate && npx prisma migrate deploy && npm run dev"
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "node",
+          "-e",
+          "fetch('http://127.0.0.1:4000/health/ready').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))",
+        ]
+      interval: 10s
+      timeout: 5s
+      start_period: 60s
+      retries: 6
     volumes:
+      - ./src:/app/src
+      - ./prisma:/app/prisma
       - ./uploads:/app/uploads
 
   worker:
-    build: .
+    build:
+      context: .
+      target: build
     env_file: .env
     environment:
       DATABASE_URL: postgresql://app_user:app_password@postgres:5432/doctor_appt?schema=public
       REDIS_URL: redis://redis:6379
       ENABLE_JOBS: "true"
+      WORKER_HEALTH_PORT: "4001"
+    init: true
     depends_on:
+      # Wait for the API (and therefore `prisma migrate deploy`) before jobs run.
+      backend: { condition: service_healthy }
       postgres: { condition: service_healthy }
-      redis: { condition: service_started }
-    command: node dist/server.js
+      redis: { condition: service_healthy }
+    command: sh -c "npx prisma generate && npx ts-node-dev --respawn --transpile-only src/worker.ts"
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "node",
+          "-e",
+          "fetch('http://127.0.0.1:4001/health/ready').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))",
+        ]
+      interval: 20s
+      timeout: 5s
+      start_period: 30s
+      retries: 3
+    volumes:
+      - ./src:/app/src
+      - ./prisma:/app/prisma
+      - ./uploads:/app/uploads
 
 volumes:
   pgdata:
+  redisdata:

@@ -15,7 +15,7 @@ import {
   useRescheduleAppointmentMutation,
 } from '../../../api/appointmentsApi';
 import { useGetDoctorQuery } from '../../../api/doctorsApi';
-import { useCreateReviewMutation } from '../../../api/healthcareApi';
+import { useCreateReviewMutation, useRequestRefundMutation } from '../../../api/healthcareApi';
 import { useGetPublicSettingsQuery } from '../../../api/settingsApi';
 import { api } from '../../../api/baseQuery';
 import SlotPicker from '../../booking/components/SlotPicker';
@@ -88,6 +88,7 @@ export default function AppointmentDetail() {
   const [rescheduleAppointment, { isLoading: rescheduling }] = useRescheduleAppointmentMutation();
   const [fetchJoin, { isFetching: joining }] = useLazyJoinAppointmentQuery();
   const [createReview, { isLoading: savingReview }] = useCreateReviewMutation();
+  const [requestRefund, { isLoading: requestingRefund }] = useRequestRefundMutation();
 
   const appointment = unwrap(data);
   const settings = unwrap(settingsResponse);
@@ -107,6 +108,8 @@ export default function AppointmentDetail() {
   const [rescheduleSlot, setRescheduleSlot] = useState(null);
   const [rating, setRating] = useState(5);
   const [comment, setComment] = useState('');
+  const [refundOpen, setRefundOpen] = useState(false);
+  const [refundReason, setRefundReason] = useState('');
 
   useEffect(() => {
     if (appointment?.consultationType) setRescheduleType(appointment.consultationType);
@@ -137,6 +140,10 @@ export default function AppointmentDetail() {
   const canReschedule = appointment.status === 'CONFIRMED';
   const canPay = appointment.status === 'PENDING_PAYMENT' && appointment.payment?.id;
   const canReview = appointment.status === 'COMPLETED' && !appointment.review;
+  const canRequestRefund =
+    appointment.status.startsWith('CANCELLED_') &&
+    appointment.payment?.status === 'SUCCESS' &&
+    !appointment.refunds?.length;
   const policy = settings?.refund_policy;
   const windowHours = settings?.cancellation_window_hours;
 
@@ -185,6 +192,20 @@ export default function AppointmentDetail() {
         return;
       }
       window.open(info.meetingUrl, '_blank', 'noopener,noreferrer');
+    } catch (err) {
+      handleApiError(err?.data ?? err);
+    }
+  };
+
+  const submitRefund = async () => {
+    try {
+      await requestRefund({
+        appointmentId: id,
+        reason: refundReason.trim() || undefined,
+      }).unwrap();
+      toast.success('Refund requested');
+      setRefundOpen(false);
+      setRefundReason('');
     } catch (err) {
       handleApiError(err?.data ?? err);
     }
@@ -303,6 +324,11 @@ export default function AppointmentDetail() {
               Cancel appointment
             </Button>
           ) : null}
+          {canRequestRefund ? (
+            <Button variant="secondary" onClick={() => setRefundOpen(true)}>
+              Request refund
+            </Button>
+          ) : null}
           {appointment.prescription?.isPublished ? (
             <Link
               to={`/patient/prescriptions/${appointment.prescription.id}`}
@@ -401,6 +427,39 @@ export default function AppointmentDetail() {
             maxLength={500}
             value={cancelReason}
             onChange={(event) => setCancelReason(event.target.value)}
+          />
+        </div>
+      </Modal>
+
+      <Modal
+        open={refundOpen}
+        title="Request refund"
+        onClose={() => setRefundOpen(false)}
+        footer={
+          <>
+            <Button variant="secondary" onClick={() => setRefundOpen(false)}>
+              Close
+            </Button>
+            <Button loading={requestingRefund} onClick={submitRefund}>
+              Request refund
+            </Button>
+          </>
+        }
+      >
+        <div className="space-y-3">
+          <p className="rounded-md bg-surface-muted p-3 text-xs text-slate-600">
+            Refunds are calculated from the cancellation policy
+            {policy
+              ? `: ${policy.hours24}% with 24+ hours notice, ${policy.hours12}% with 12+ hours notice`
+              : ''}
+            .
+          </p>
+          <Textarea
+            label="Reason (optional)"
+            rows={3}
+            maxLength={500}
+            value={refundReason}
+            onChange={(event) => setRefundReason(event.target.value)}
           />
         </div>
       </Modal>

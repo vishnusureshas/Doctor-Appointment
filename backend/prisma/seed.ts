@@ -12,6 +12,8 @@ const ADMIN_PERMISSIONS = [
   'clinics.read', 'clinics.write',
   'appointments.read', 'appointments.manage', 'appointments.cancel', 'appointments.reschedule',
   'payments.read', 'payments.refund',
+  'payouts.read', 'payouts.write',
+  'medical_records.read',
   'reviews.read', 'reviews.moderate',
   'complaints.read', 'complaints.manage',
   'coupons.read', 'coupons.write',
@@ -80,7 +82,8 @@ const OPERATIONS_PERMISSIONS = [
   'complaints.read', 'complaints.manage', 'reports.read',
 ];
 const FINANCE_PERMISSIONS = [
-  'dashboard.read', 'payments.read', 'payments.refund', 'reports.read', 'reports.export',
+  'dashboard.read', 'payments.read', 'payments.refund', 'payouts.read', 'payouts.write',
+  'reports.read', 'reports.export',
 ];
 
 async function ensureRole(name: string, permissionCodes: string[]) {

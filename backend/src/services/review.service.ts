@@ -4,6 +4,8 @@ import { AppError, Errors } from '../utils/errors';
 // Reviews (guide §27): eligibility enforced per doc §38; aggregates recomputed
 // inside the same transaction.
 
+const REVIEW_STATUSES = new Set(['VISIBLE', 'HIDDEN', 'REPORTED', 'REMOVED']);
+
 export const reviewService = {
   async create(
     patientId: string,
@@ -73,6 +75,14 @@ export const reviewService = {
   async report(patientId: string, id: string, reason: string) {
     const review = await prisma.review.findUnique({ where: { id } });
     if (!review) throw Errors.notFound('Review');
+    if (review.patientId === patientId) {
+      throw new AppError(409, 'REVIEW_REPORT_OWN', 'You cannot report your own review');
+    }
+    // Idempotent: repeated reports keep the first reason/flag.
+    if (review.status === 'REPORTED') return review;
+    if (review.status !== 'VISIBLE') {
+      throw new AppError(409, 'REVIEW_REPORT_NOT_ALLOWED', 'Only visible reviews can be reported');
+    }
     return prisma.review.update({
       where: { id },
       data: { status: 'REPORTED', reportedAt: new Date(), reportReason: reason },
@@ -164,6 +174,9 @@ export const reviewService = {
   },
 
   async listAdmin(filter: { status?: string }, page: number, limit: number) {
+    if (filter.status && !REVIEW_STATUSES.has(filter.status)) {
+      throw Errors.validation([{ path: ['status'], message: 'Unknown review status' }]);
+    }
     const where = filter.status ? { status: filter.status as never } : {};
     const [data, total] = await Promise.all([
       prisma.review.findMany({

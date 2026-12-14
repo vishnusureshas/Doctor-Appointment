@@ -44,6 +44,26 @@ export const paymentService = {
     if (payment.status === 'FAILED') {
       await prisma.payment.update({ where: { id: payment.id }, data: { status: 'PENDING' } });
     }
+
+    // Fully discounted (zero-payable) bookings never touch the gateway:
+    // confirm immediately so the patient is not stuck on a ₹0 checkout.
+    if (payment.amount === 0) {
+      const appointmentId = await appointmentService.confirmAppointment(
+        payment.orderId,
+        `free_${payment.id}`,
+        { free: true },
+      );
+      return {
+        gateway: env.PAYMENT_GATEWAY,
+        mode: 'free' as const,
+        orderId: payment.orderId,
+        internalOrderId: payment.orderId,
+        amount: 0,
+        currency: payment.currency,
+        appointmentId,
+      };
+    }
+
     if (env.PAYMENT_MODE === 'test_sandbox') {
       const txnId = `sandbox_${payment.id}`;
       return {
@@ -103,6 +123,13 @@ export const paymentService = {
     const payment = await prisma.payment.findUnique({ where: { id: paymentId } });
     if (!payment || payment.patientId !== patientId) throw Errors.notFound('Payment');
 
+    // Idempotent: a webhook may have confirmed this payment already. Never let
+    // a late/stale checkout callback downgrade a SUCCESS payment to FAILED.
+    if (payment.status === 'SUCCESS') return payment.appointmentId ?? '';
+    if (['REFUND_PENDING', 'REFUNDED', 'PARTIALLY_REFUNDED'].includes(payment.status)) {
+      throw Errors.paymentFailed();
+    }
+
     // Verify gateway signature server-side (never trust the client amount).
     const valid =
       env.PAYMENT_MODE === 'test_sandbox'
@@ -151,8 +178,11 @@ export const paymentService = {
     });
     if (seen) return { deduplicated: true as const };
 
-    await prisma.$transaction(async (tx) => {
-      await tx.paymentWebhookEvent.create({
+    // Record the event first (outside the payment confirmation transaction) so
+    // a duplicate delivery collides on the unique event id instead of taking
+    // the nested-transaction path. A true concurrent duplicate is deduped.
+    try {
+      await prisma.paymentWebhookEvent.create({
         data: {
           gateway: env.PAYMENT_GATEWAY,
           eventId: event.eventId,
@@ -160,21 +190,37 @@ export const paymentService = {
           payload: body as never,
         },
       });
+    } catch (e) {
+      const code = (e as { code?: string }).code;
+      if (code === 'P2002' || code === '23505') return { deduplicated: true as const };
+      throw e;
+    }
+
+    try {
       if (event.captured) {
+        if (!event.orderId) {
+          throw Errors.validation([{ path: ['order_id'], message: 'Missing order id' }]);
+        }
         await appointmentService.confirmAppointment(
           event.orderId,
           event.transactionId || event.eventId,
           body,
         );
       } else if (event.failed) {
-        await tx.payment.updateMany({
+        await prisma.payment.updateMany({
           where: {
             OR: [{ orderId: event.orderId }, { gatewayOrderId: event.orderId }],
           },
           data: { status: 'FAILED' },
         });
       }
-    });
+    } catch (e) {
+      // Allow the gateway to retry this event: remove the dedupe marker.
+      await prisma.paymentWebhookEvent
+        .deleteMany({ where: { eventId: event.eventId } })
+        .catch(() => undefined);
+      throw e;
+    }
 
     if (event.failed && event.orderId) {
       const failed = await prisma.payment.findFirst({

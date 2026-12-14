@@ -130,6 +130,15 @@ export const adminApi = api.injectEndpoints({
       invalidatesTags: ['Earning', 'Doctor', 'Audit'],
     }),
 
+    getAdminMedicalRecords: b.query({
+      query: (params = {}) => ({ url: '/admin/medical-records', params }),
+      providesTags: ['Record'],
+    }),
+    getAdminMedicalRecord: b.query({
+      query: (id) => `/admin/medical-records/${id}`,
+      providesTags: (_result, _error, id) => [{ type: 'Record', id }],
+    }),
+
     getAdminReviews: b.query({
       query: (params = {}) => ({ url: '/admin/reviews', params }),
       providesTags: ['Review'],
@@ -264,6 +273,8 @@ export const {
   useRunAdminPayoutMutation,
   useRetryAdminPayoutMutation,
   useSyncAdminPayoutMutation,
+  useGetAdminMedicalRecordsQuery,
+  useGetAdminMedicalRecordQuery,
   useGetAdminReviewsQuery,
   useModerateAdminReviewMutation,
   useGetAdminComplaintsQuery,

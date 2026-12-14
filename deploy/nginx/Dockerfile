@@ -9,7 +9,8 @@ ARG VITE_API_URL=/api/v1
 ENV VITE_API_URL=$VITE_API_URL
 RUN npm run build
 
-FROM nginx:1.27-alpine
+# Pinned: the upstream `server ... resolve` directive requires Nginx >= 1.27.3.
+FROM nginx:1.27.5-alpine
 COPY backend/nginx/conf.d/ /etc/nginx/conf.d/
 COPY --from=frontend-build /app/dist /usr/share/nginx/html
 RUN chown -R nginx:nginx /usr/share/nginx/html

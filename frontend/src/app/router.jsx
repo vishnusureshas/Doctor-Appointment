@@ -55,6 +55,7 @@ import AdminAppointments from '../features/admin/pages/Appointments';
 import AdminPayments from '../features/admin/pages/Payments';
 import AdminRefunds from '../features/admin/pages/Refunds';
 import AdminPayouts from '../features/admin/pages/Payouts';
+import AdminMedicalRecords from '../features/admin/pages/MedicalRecords';
 import AdminReviews from '../features/admin/pages/Reviews';
 import AdminComplaints from '../features/admin/pages/Complaints';
 import AdminCoupons from '../features/admin/pages/Coupons';
@@ -170,6 +171,7 @@ export const routes = [
               { path: 'payments', element: <AdminPayments /> },
               { path: 'refunds', element: <AdminRefunds /> },
               { path: 'payouts', element: <AdminPayouts /> },
+              { path: 'medical-records', element: <AdminMedicalRecords /> },
               { path: 'reviews', element: <AdminReviews /> },
               { path: 'complaints', element: <AdminComplaints /> },
               { path: 'coupons', element: <AdminCoupons /> },

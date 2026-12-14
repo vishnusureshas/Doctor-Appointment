@@ -1,7 +1,9 @@
 [build]
   # Used when Netlify builds from Git. Lint and tests run here so a broken
   # frontend cannot publish even if a separate backend CI job fails.
-  command = "cd frontend && npm ci && npm run lint && npm test && npm run build"
+  # Tests assert against an absolute API base; the production build below uses
+  # the same-origin /api/v1 proxy path.
+  command = "cd frontend && npm ci && npm run lint && VITE_API_URL=http://localhost:4000/api/v1 npm test && VITE_API_URL=/api/v1 npm run build"
   publish = "frontend/dist"
 
 [build.environment]

@@ -147,6 +147,7 @@ export const authService = {
     if (!user) throw Errors.invalidCredentials();
 
     if (user.status === 'SUSPENDED') throw Errors.accountSuspended();
+    if (user.status === 'INACTIVE') throw Errors.accountInactive();
     if (user.status === 'DELETED') throw Errors.invalidCredentials();
 
     const valid = await argon2.verify(user.passwordHash, password);
@@ -184,7 +185,8 @@ export const authService = {
     if (!row || row.revokedAt || row.expiresAt < new Date()) throw Errors.invalidCredentials();
 
     const user = await prisma.user.findUnique({ where: { id: row.userId } });
-    if (!user || user.status === 'SUSPENDED' || user.status === 'DELETED') {
+    if (!user || user.status === 'INACTIVE') throw Errors.accountInactive();
+    if (user.status === 'SUSPENDED' || user.status === 'DELETED') {
       throw Errors.invalidCredentials();
     }
 

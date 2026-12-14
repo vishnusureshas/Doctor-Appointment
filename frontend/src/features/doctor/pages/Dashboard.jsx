@@ -25,18 +25,26 @@ import {
 import { unwrap } from '../../../utils/envelope';
 import { formatDate, formatMoney } from '../../../utils/format';
 
-const STATUS_KEYS = ['CONFIRMED', 'COMPLETED', 'CANCELLED_BY_PATIENT', 'CANCELLED_BY_DOCTOR'];
+const STATUS_KEYS = [
+  'CONFIRMED',
+  'COMPLETED',
+  'CANCELLED_BY_PATIENT',
+  'CANCELLED_BY_DOCTOR',
+  'CANCELLED_BY_ADMIN',
+];
 const STATUS_LABELS = {
   CONFIRMED: 'Confirmed',
   COMPLETED: 'Completed',
   CANCELLED_BY_PATIENT: 'Cancelled by patient',
   CANCELLED_BY_DOCTOR: 'Cancelled by doctor',
+  CANCELLED_BY_ADMIN: 'Cancelled by support',
 };
 const COLORS = {
   CONFIRMED: '#2563eb',
   COMPLETED: '#16a34a',
   CANCELLED_BY_PATIENT: '#dc2626',
   CANCELLED_BY_DOCTOR: '#f59e0b',
+  CANCELLED_BY_ADMIN: '#7c3aed',
 };
 
 const dayLabel = (bucket) =>

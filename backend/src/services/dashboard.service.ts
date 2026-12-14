@@ -2,6 +2,14 @@ import { prisma } from '../config/prisma';
 
 // Admin dashboard (guide §32.1) and role dashboards (guide §47).
 
+// Appointment dates are stored as UTC midnight of the calendar day, so every
+// "today"/"upcoming" comparison must use UTC midnight too (using local midnight
+// hid same-day appointments once the clock passed 00:00 local).
+function startOfTodayUtc() {
+  const now = new Date();
+  return new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate()));
+}
+
 function rangeFrom(range: string, from?: string, to?: string) {
   const now = new Date();
   const startOfToday = new Date(now.toDateString());
@@ -36,7 +44,7 @@ function rangeFrom(range: string, from?: string, to?: string) {
 export const dashboardService = {
   async getAdminDashboard(range: string, from?: string, to?: string) {
     const r = rangeFrom(range, from, to);
-    const today = new Date(new Date().toDateString());
+    const today = startOfTodayUtc();
 
     const [
       patients,
@@ -61,7 +69,9 @@ export const dashboardService = {
       }),
       prisma.appointment.count({
         where: {
-          status: { in: ['CANCELLED_BY_PATIENT', 'CANCELLED_BY_DOCTOR'] },
+          status: {
+            in: ['CANCELLED_BY_PATIENT', 'CANCELLED_BY_DOCTOR', 'CANCELLED_BY_ADMIN'],
+          },
           createdAt: { gte: r.from, lte: r.to },
         },
       }),
@@ -100,7 +110,7 @@ export const dashboardService = {
 
   // Doctor dashboard (guide §47.1).
   async getDoctorDashboard(doctorId: string) {
-    const today = new Date(new Date().toDateString());
+    const today = startOfTodayUtc();
     const [todays, upcoming, completed, cancelled, uniquePatients, revenue, recentReviews] =
       await Promise.all([
         prisma.appointment.count({
@@ -115,7 +125,10 @@ export const dashboardService = {
         }),
         prisma.appointment.count({ where: { doctorId, status: 'COMPLETED' } }),
         prisma.appointment.count({
-          where: { doctorId, status: { in: ['CANCELLED_BY_PATIENT', 'CANCELLED_BY_DOCTOR'] } },
+          where: {
+            doctorId,
+            status: { in: ['CANCELLED_BY_PATIENT', 'CANCELLED_BY_DOCTOR', 'CANCELLED_BY_ADMIN'] },
+          },
         }),
         prisma.appointment.findMany({
           where: { doctorId },
@@ -146,11 +159,11 @@ export const dashboardService = {
 
   // Patient dashboard (guide §47.2).
   async getPatientDashboard(patientId: string, userId: string) {
-    const now = new Date();
+    const today = startOfTodayUtc();
     const [upcoming, completed, prescriptions, unread] = await Promise.all([
       prisma.appointment.findFirst({
-        where: { patientId, status: 'CONFIRMED', appointmentDate: { gte: now } },
-        orderBy: { appointmentDate: 'asc' },
+        where: { patientId, status: 'CONFIRMED', appointmentDate: { gte: today } },
+        orderBy: [{ appointmentDate: 'asc' }, { startTime: 'asc' }],
         include: { doctor: { select: { id: true, fullName: true, clinicName: true } } },
       }),
       prisma.appointment.count({ where: { patientId, status: 'COMPLETED' } }),

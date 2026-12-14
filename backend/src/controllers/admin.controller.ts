@@ -11,6 +11,7 @@ import { couponService } from '../services/coupon.service';
 import { earningService } from '../services/earning.service';
 import { refundService } from '../services/refund.service';
 import { appointmentService } from '../services/appointment.service';
+import { medicalRecordService } from '../services/medicalRecord.service';
 import { reportService } from '../services/report.service';
 import { cmsService } from '../services/cms.service';
 import { setSetting } from '../services/settings.service';
@@ -143,7 +144,7 @@ export const adminAdminUserController = {
       ok(
         res,
         'Admin user updated',
-        await adminUserService.updateAdmin(requireAuth(req).userId, req.params.id, req.body),
+        await adminUserService.updateAdmin(requireAuth(req), req.params.id, req.body),
       );
     } catch (e) {
       next(e);
@@ -454,8 +455,52 @@ export const adminAppointmentController = {
   }) as RequestHandler,
 };
 
-export const adminAuditController = {
+// ---------- MEDICAL RECORDS (admin — limited + audited, guide §26) ----------
+export const adminMedicalRecordController = {
   list: (async (req, res, next) => {
+    try {
+      const auth = requireAuth(req);
+      const { page, limit } = paging(req);
+      const filter = {
+        type: str(req.query.type),
+        patientId: str(req.query.patientId),
+        doctorId: str(req.query.doctorId),
+      };
+      const { data, total } = await medicalRecordService.listForAdmin(filter, page, limit);
+      await audit({
+        actorId: auth.userId,
+        action: 'MEDICAL_RECORD_ACCESS',
+        resource: 'medical_records',
+        newValue: { ...filter, page, limit, count: data.length },
+        ip: req.ip,
+        userAgent: req.get('user-agent') ?? undefined,
+      });
+      paginate(res, data, total, page, limit, 'Medical records');
+    } catch (e) {
+      next(e);
+    }
+  }) as RequestHandler,
+
+  getOne: (async (req, res, next) => {
+    try {
+      const auth = requireAuth(req);
+      const record = await medicalRecordService.getForAdmin(req.params.id);
+      await audit({
+        actorId: auth.userId,
+        action: 'MEDICAL_RECORD_ACCESS',
+        resource: `medical_record_${record.id}`,
+        resourceId: record.id,
+        ip: req.ip,
+        userAgent: req.get('user-agent') ?? undefined,
+      });
+      ok(res, 'Medical record', record);
+    } catch (e) {
+      next(e);
+    }
+  }) as RequestHandler,
+};
+
+export const adminAuditController = {  list: (async (req, res, next) => {
     try {
       const { page, limit } = paging(req);
       const where = req.query.action ? { action: String(req.query.action) } : {};

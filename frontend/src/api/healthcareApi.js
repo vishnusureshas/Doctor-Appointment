@@ -96,6 +96,13 @@ export const healthcareApi = api.injectEndpoints({
       query: (params = {}) => ({ url: '/refunds', params }),
       providesTags: ['Refund'],
     }),
+    requestRefund: b.mutation({
+      query: (body) => ({ url: '/refunds/request', method: 'POST', body }),
+      invalidatesTags: (_result, _error, { appointmentId }) => [
+        'Refund',
+        { type: 'Appointment', id: appointmentId },
+      ],
+    }),
   }),
 });
 
@@ -115,4 +122,5 @@ export const {
   useUpdatePrescriptionMutation,
   usePublishPrescriptionMutation,
   useListRefundsQuery,
+  useRequestRefundMutation,
 } = healthcareApi;

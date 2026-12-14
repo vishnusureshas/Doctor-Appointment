@@ -28,8 +28,7 @@ Nginx edge container
   - per-IP rate limiting and connection limits
   - HSTS and security headers
    |
-   +--> api-1  (stateless API, ENABLE_JOBS=false)
-   +--> api-2  (stateless API, ENABLE_JOBS=false)
+   +--> api    (stateless, ENABLE_JOBS=false; 2+ replicas share this DNS name)
    |
    +--> worker (BullMQ jobs, no public HTTP)
    |
@@ -39,8 +38,9 @@ Nginx edge container
 ```
 
 The included `backend/docker-compose.prod.yml` implements the Nginx edge,
-two API replicas, a separate worker, Postgres, Redis, health checks, restart
-policies, private data network, and optional Prometheus/Alertmanager/Grafana
+two API replicas by default (scalable through the shared `api` Docker DNS name),
+a separate worker, Postgres, Redis, health checks, restart policies, private
+data network, and optional Prometheus/Alertmanager/Grafana
 (`--profile monitoring`).
 
 ### Managed-cloud production
@@ -121,7 +121,8 @@ deployment or as a reference for the edge configuration.
 - Nginx edge config in `backend/nginx/conf.d/default.conf`:
   - HTTP to HTTPS redirect, TLS, HSTS, security headers, OCSP stapling;
   - SPA static serving and cache headers;
-  - two API upstreams with `least_conn`, `resolve`, keepalive, failover;
+  - the `api` DNS name with `resolve` (all Compose replicas), `least_conn`,
+    keepalive and failover, so scaling needs no Nginx edit or reload;
   - `/health` proxying, `/metrics` denied externally;
   - rate and connection limits;
   - validated `X-Request-ID` propagation.
@@ -134,15 +135,19 @@ deployment or as a reference for the edge configuration.
   single-process dev can force memory with `RATE_LIMIT_STORE=memory`.
 - Edge image in `deploy/nginx/Dockerfile` builds the SPA with
   `VITE_API_URL=/api/v1` and serves it from Nginx.
-- `backend/docker-compose.prod.yml` runs Postgres, Redis, migrations,
-  `api-1`, `api-2`, worker, Nginx, and optional Prometheus/Alertmanager/Grafana
-  with health checks, private networks, logging rotation, and resource limits.
-  API/worker/Nginx run read-only with dropped capabilities; Nginx keeps only
-  `CHOWN`, `SETGID`, and `SETUID` for its entrypoint.
+- `backend/docker-compose.prod.yml` runs Postgres, Redis, migrations, an `api`
+  service (2 replicas by default via `deploy.replicas`), worker, Nginx, and
+  optional Prometheus/Alertmanager/Grafana with health checks, private networks,
+  logging rotation, and resource limits. API/worker/Nginx run read-only with
+  dropped capabilities; Nginx keeps only `CHOWN`, `DAC_OVERRIDE`, `KILL`,
+  `NET_BIND_SERVICE`, `SETGID`, and `SETUID` for cert reads, binding, signaling
+  its workers, and its entrypoint. Prometheus uses Docker DNS SD to discover
+  every API replica.
 - `backend/scripts/init-certs.sh` and `renew-certs.sh` issue/renew Let's Encrypt
   certificates and reload Nginx.
 - CI in `.github/workflows/ci.yml` runs backend/frontend checks, production
-  dependency audits, builds/scans Docker images, validates the read-only edge,
+  dependency audits, builds/scans Docker images, validates Compose and the
+  read-only edge,
   pushes GHCR images, optionally migrates Neon, deploys the free demo, and runs
   live smoke tests. `keepalive.yml` warms the free services; `loadtest.yml` is a
   manual k6 workflow.
@@ -161,9 +166,9 @@ deployment or as a reference for the edge configuration.
 - A domain, DNS records, and TLS certificates.
 - Strong secrets stored outside Git.
 - For multi-node/horizontal scaling: managed Postgres, Redis, and S3/R2.
-- Nginx 1.27.3 or newer if you modify the image; the upstream `resolve`
-  directive requires it. The included `nginx:1.27-alpine` image is intended to
-  satisfy this, but pin/verify the exact patch version before production.
+- Nginx 1.27.3 or newer; the upstream `resolve` directive requires it. The
+  edge image is pinned to `nginx:1.27.5-alpine`; keep the patch pin when
+  upgrading so the config cannot run on an older image that lacks `resolve`.
 - If Cloudflare or another proxy is in front of Nginx, increase
   `TRUST_PROXY_HOPS` to match the number of trusted proxy hops (one Nginx plus
   one CDN = 2). Incorrect hop counts weaken client-IP/rate-limit correctness.
@@ -256,7 +261,7 @@ GRAFANA_ADMIN_PASSWORD='<strong-random-password>' \
   docker compose -f docker-compose.prod.yml --profile monitoring up -d
 ```
 
-Prometheus scrapes both API replicas and sends alerts to Alertmanager. Edit
+Prometheus scrapes every API replica discovered through Docker DNS and sends alerts to Alertmanager. Edit
 `backend/monitoring/alertmanager.yml` to add a real receiver (email, Slack,
 PagerDuty, or webhook); the default receiver keeps alerts visible in the
 Alertmanager UI but does not deliver them. Grafana is provisioned with the
@@ -283,30 +288,41 @@ are intended and their passwords have been changed.
 
 ### Rolling updates
 
-Run migrations once, then replace one API replica at a time while Nginx routes
-traffic to the healthy replica:
+Run migrations once, then replace the API service while Nginx routes traffic to
+the healthy replicas:
 
 ```sh
 cd backend
 docker compose -f docker-compose.prod.yml run --rm migrate
-docker compose -f docker-compose.prod.yml up -d --no-deps --build api-1
-docker compose -f docker-compose.prod.yml up -d --no-deps --build api-2
+docker compose -f docker-compose.prod.yml up -d --no-deps --build api
 docker compose -f docker-compose.prod.yml up -d --no-deps --build worker
 docker compose -f docker-compose.prod.yml up -d --no-deps --build nginx
 ```
 
+Compose recreates the `api` service and Nginx only routes to replicas present
+in Docker DNS, with passive failover when a replica is unhealthy. Compose is not
+a rolling orchestrator, so expect a short gap while it replaces all replicas.
 Verify `/health/ready` and a smoke-test booking flow after each step. Keep the
 previous image tag available for rollback. For true zero-downtime and multi-node
 failover, use a managed load balancer and an orchestrator.
 
 ### Scaling
 
-- Add `api-3` with the same image/environment and add it to the Nginx upstream,
-  or put the API containers behind a managed load balancer.
+- Scale API replicas up or down with Compose; Nginx re-resolves the `api` DNS
+  name and Prometheus's DNS SD adds/removes scrape targets automatically:
+  ```sh
+  # one-off
+  docker compose -f docker-compose.prod.yml up -d --scale api=4
+  # persistent
+  API_REPLICAS=4 docker compose -f docker-compose.prod.yml up -d
+  ```
 - Do not scale API replicas while uploads are on a host-local volume unless all
   replicas share that volume on the same host. Use S3/R2 for multi-node.
-- Scale workers independently from API replicas. Keep queue concurrency within
-  CPU, Redis, database, and provider rate limits.
+- Scale workers independently from API replicas (`--scale worker=2`); BullMQ
+  hands each job to one worker. Keep queue concurrency within CPU, Redis,
+  database, and provider rate limits.
+- The connection budget in section 8 grows with every API replica; verify
+  Postgres `max_connections` (or the pooler limit) before scaling.
 - A single-host Docker deployment is not highly available. Host loss takes down
   the edge, database, Redis, and workers together.
 
@@ -371,15 +387,24 @@ managed HA database.
 ## 7. Reliability and operations
 
 - **Health checks**: `/health/live` for process liveness and `/health/ready`
-  for dependency readiness. Nginx/Compose use readiness. A load balancer should
-  stop sending traffic when readiness fails.
+  for dependency readiness. Compose uses readiness for the API and worker; the
+  edge container validates its Nginx config, while an external load balancer
+  should probe `/health/ready` and stop sending traffic when readiness fails.
 - **Graceful drain**: on SIGTERM the API marks itself unready, stops accepting
   new work, closes workers/Redis/Prisma, and exits within the shutdown timeout.
 - **Migrations**: use `prisma migrate deploy` once per release, never
   `migrate dev` in production. Back up the database before destructive changes.
-- **Backups**: use managed Postgres PITR where possible. The included
-  `backend/scripts/backup-postgres.sh` and `backup-uploads.sh` can be scheduled
-  for self-hosted data; test `restore-postgres.sh` regularly.
+- **Backups**: use managed Postgres PITR where possible. For the self-hosted
+  Compose stack, dump Postgres through the container and archive the uploads
+  volume through an API container (or run the included scripts on a host that
+  can reach the database/uploads path):
+  ```sh
+  docker compose -f docker-compose.prod.yml exec -T postgres \
+    sh -c 'pg_dump -U "$POSTGRES_USER" -d "$POSTGRES_DB" --format=custom' > "backups/doctor_appt_$(date -u +%Y%m%dT%H%M%SZ).dump"
+  docker compose -f docker-compose.prod.yml exec --index 1 -T api \
+    tar -czf - -C /app/uploads . > "backups/uploads_$(date -u +%Y%m%dT%H%M%SZ).tar.gz"
+  ```
+  Test `restore-postgres.sh` regularly and keep backups off the Docker host.
 - **Redis**: enable persistence/AOF and `noeviction`; monitor memory and queue
   depth. Losing Redis loses queued jobs.
 - **Object storage**: enable versioning/lifecycle rules and restrict public
@@ -407,7 +432,9 @@ API replicas * connection_limit
 ```
 
 The Compose file uses `connection_limit=10` per API replica and `5` for the
-worker as a starting point, not a universal answer. Use a managed pooler
+worker as a starting point, so the default 2 replicas already reserve roughly
+25 connections (plus migrations/admin) before headroom. That is not a universal
+answer. Use a managed pooler
 (PgBouncer/Prisma Accelerate/provider pooler) for larger deployments and verify
 Prisma's pooling behavior. Load-test with realistic booking/search/upload
 traffic before choosing replica counts and instance sizes.

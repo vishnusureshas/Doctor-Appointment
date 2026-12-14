@@ -2,6 +2,9 @@ import { prisma } from '../config/prisma';
 import { logger } from '../config/logger';
 import { AppError, Errors } from '../utils/errors';
 import { audit } from '../utils/audit';
+import { calculateRefund } from '../utils/refund';
+import { apptInstant } from '../utils/timezone';
+import { getSetting } from './settings.service';
 import type { Prisma } from '@prisma/client';
 
 // Refund service (guide §22.2) — idempotent via a deterministic key.
@@ -10,7 +13,7 @@ export const refundService = {
   async createRefund(
     tx: Prisma.TransactionClient,
     paymentId: string,
-    appointmentId: string,
+    appointmentId: string | null,
     amount: number,
     reason: string,
     currency = 'INR',
@@ -105,6 +108,61 @@ export const refundService = {
       }
       return refund;
     });
+  },
+
+  // Patient-initiated refund request (doc §2.1 "request eligible refund").
+  // Only cancelled appointments are eligible; the amount follows the same
+  // configurable cancellation policy that governs automatic cancel refunds.
+  // Idempotent: if the cancellation already produced a refund, it is returned.
+  async requestRefund(
+    patientId: string,
+    userId: string,
+    input: { appointmentId: string; reason?: string },
+  ) {
+    const appointment = await prisma.appointment.findUnique({
+      where: { id: input.appointmentId },
+      include: { payment: true },
+    });
+    if (!appointment || appointment.patientId !== patientId) throw Errors.notFound('Appointment');
+    if (!appointment.status.startsWith('CANCELLED_')) {
+      throw new AppError(
+        409,
+        'REFUND_NOT_ELIGIBLE',
+        'Refunds can only be requested for cancelled appointments',
+      );
+    }
+
+    const payment = appointment.payment;
+    if (!payment || payment.status !== 'SUCCESS') {
+      throw new AppError(409, 'REFUND_NOT_ELIGIBLE', 'Payment is not eligible for a refund');
+    }
+
+    const policy = await getSetting<{ hours24: number; hours12: number }>('refund_policy', {
+      hours24: 100,
+      hours12: 50,
+    });
+    const cancelledAt = appointment.cancelledAt ?? new Date();
+    const hoursToAppt = (apptInstant(appointment).getTime() - cancelledAt.getTime()) / 36e5;
+    const amount = calculateRefund(policy, payment.amount, hoursToAppt);
+    if (amount <= 0) {
+      throw new AppError(
+        409,
+        'REFUND_NOT_ELIGIBLE',
+        'No refund is due under the cancellation policy',
+      );
+    }
+
+    return prisma.$transaction((tx) =>
+      this.createRefund(
+        tx,
+        payment.id,
+        appointment.id,
+        amount,
+        input.reason ?? 'Patient refund request',
+        payment.currency,
+        userId,
+      ),
+    );
   },
 
   async list(filter: { patientId?: string; paymentId?: string } = {}, page = 1, limit = 20) {

@@ -7,8 +7,19 @@ import { savePrivateFile } from '../utils/storage';
 // - Doctor -> records tied to their appointments (care relationship)
 // - Admin -> separate, audited endpoint (not exposed here)
 
+const MEDICAL_RECORD_TYPES = new Set([
+  'CONSULTATION',
+  'PRESCRIPTION',
+  'LAB_REPORT',
+  'MEDICAL_DOCUMENT',
+  'DIAGNOSIS',
+]);
+
 export const medicalRecordService = {
   async listForActor(actor: { role: string; profileId?: string }, type?: string, page = 1, limit = 20) {
+    if (type && !MEDICAL_RECORD_TYPES.has(type)) {
+      throw Errors.validation([{ path: ['type'], message: 'Unknown medical record type' }]);
+    }
     let where = {};
     if (actor.role === 'PATIENT') {
       where = { patientId: actor.profileId!, ...(type ? { type: type as never } : {}) };
@@ -50,6 +61,38 @@ export const medicalRecordService = {
       throw Errors.forbidden();
     }
     throw Errors.forbidden(); // admins use a separate, audited endpoint
+  },
+
+  // Admin access — dedicated, audited endpoint (guide §26 / Appendix A).
+  async listForAdmin(
+    filter: { type?: string; patientId?: string; doctorId?: string } = {},
+    page = 1,
+    limit = 20,
+  ) {
+    if (filter.type && !MEDICAL_RECORD_TYPES.has(filter.type)) {
+      throw Errors.validation([{ path: ['type'], message: 'Unknown medical record type' }]);
+    }
+    const where = {
+      ...(filter.type ? { type: filter.type as never } : {}),
+      ...(filter.patientId ? { patientId: filter.patientId } : {}),
+      ...(filter.doctorId ? { doctorId: filter.doctorId } : {}),
+    };
+    const [data, total] = await Promise.all([
+      prisma.medicalRecord.findMany({
+        where,
+        orderBy: { createdAt: 'desc' },
+        skip: (page - 1) * limit,
+        take: limit,
+      }),
+      prisma.medicalRecord.count({ where }),
+    ]);
+    return { data, total };
+  },
+
+  async getForAdmin(id: string) {
+    const record = await prisma.medicalRecord.findUnique({ where: { id } });
+    if (!record) throw Errors.notFound('Medical record');
+    return record;
   },
 
   // Patient uploads own permitted docs (guide §26).

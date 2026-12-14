@@ -21,6 +21,7 @@ import {
   adminCouponController,
   adminReportController,
   adminAdminUserController,
+  adminMedicalRecordController,
   adminSchemas,
 } from '../controllers/admin.controller';
 import {
@@ -194,16 +195,16 @@ adminRoutes.post(
 );
 
 // ---------- PAYOUTS (§30) ----------
-adminRoutes.get('/payouts', requirePermission('payments.read'), adminPayoutController.list);
-adminRoutes.post('/payouts/:doctorId/run', requirePermission('payments.refund'), adminPayoutController.run);
+adminRoutes.get('/payouts', requirePermission('payouts.read'), adminPayoutController.list);
+adminRoutes.post('/payouts/:doctorId/run', requirePermission('payouts.write'), adminPayoutController.run);
 adminRoutes.post(
   '/payouts/:doctorId/retry',
-  requirePermission('payments.refund'),
+  requirePermission('payouts.write'),
   adminPayoutController.retry,
 );
 adminRoutes.post(
   '/payouts/:doctorId/sync',
-  requirePermission('payments.refund'),
+  requirePermission('payouts.write'),
   adminPayoutController.sync,
 );
 
@@ -274,3 +275,15 @@ adminRoutes.patch(
 
 // ---------- AUDIT LOGS (§33) ----------
 adminRoutes.get('/audit-logs', requirePermission('audit_logs.read'), adminAuditController.list);
+
+// ---------- MEDICAL RECORDS (limited + audited — guide §26 / Appendix A) ----------
+adminRoutes.get(
+  '/medical-records',
+  requirePermission('medical_records.read'),
+  adminMedicalRecordController.list,
+);
+adminRoutes.get(
+  '/medical-records/:id',
+  requirePermission('medical_records.read'),
+  adminMedicalRecordController.getOne,
+);

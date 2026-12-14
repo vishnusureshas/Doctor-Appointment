@@ -43,6 +43,12 @@ const server = setupServer(
   http.get(`${BASE}/notifications`, () =>
     HttpResponse.json({ success: true, message: 'ok', data: [] }),
   ),
+  http.post(`${BASE}/notifications/device-tokens`, () =>
+    HttpResponse.json({ success: true, message: 'ok', data: null }),
+  ),
+  http.delete(`${BASE}/notifications/device-tokens/:token`, () =>
+    HttpResponse.json({ success: true, message: 'ok', data: null }),
+  ),
   http.get(`${BASE}/appointments`, () =>
     HttpResponse.json({
       success: true,

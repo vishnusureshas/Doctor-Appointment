@@ -2,7 +2,6 @@ import { prisma } from '../config/prisma';
 import { env } from '../config/env';
 import { logger } from '../config/logger';
 import { AppError, Errors } from '../utils/errors';
-import { addMinutes, defaultSlotDuration } from '../utils/slots';
 import { apptInstant } from '../utils/timezone';
 import { assertTransition } from '../utils/stateMachine';
 import { validateBookingSlot } from '../utils/slotValidation';
@@ -17,6 +16,7 @@ import {
   doctorUserId,
   defaultChannels,
 } from './notification.service';
+import { AppointmentStatus } from '@prisma/client';
 import type { ConsultationType, Prisma } from '@prisma/client';
 
 // Appointment engine (guide §20, §23, §24).
@@ -32,6 +32,64 @@ export interface CreateAppointmentDto {
 }
 
 const HOLD_TTL_MS = 10 * 60 * 1000;
+
+const APPOINTMENT_STATUSES = new Set<string>(Object.values(AppointmentStatus));
+
+// Serialize bookings/reschedules for the same doctor + date. This closes the
+// check-then-insert race across clinics (the clinic-scoped unique index cannot
+// catch the same instant booked at two different clinics).
+async function lockDoctorDate(tx: Prisma.TransactionClient, doctorId: string, date: string) {
+  // $executeRaw does not deserialize the (void) return column, unlike $queryRaw.
+  await tx.$executeRawUnsafe(
+    'SELECT pg_advisory_xact_lock(hashtext($1::text)::bigint)',
+    `${doctorId}:${date}`,
+  );
+}
+
+// A payment can be captured by the gateway and then lose the appointment
+// insert race (slot taken by another booking). The DB transaction rolls back,
+// leaving the money captured with no appointment — refund it automatically.
+async function refundSlotConflict(orderId: string) {
+  try {
+    const payment = await prisma.payment.findFirst({
+      where: { OR: [{ orderId }, { gatewayOrderId: orderId }] },
+    });
+    if (!payment || payment.amount <= 0) return;
+    // A true concurrent winner marks the payment SUCCESS; never refund that.
+    if (['SUCCESS', 'REFUND_PENDING', 'REFUNDED', 'PARTIALLY_REFUNDED'].includes(payment.status)) {
+      return;
+    }
+
+    const refund = await prisma.$transaction((tx) =>
+      refundService.createRefund(
+        tx,
+        payment.id,
+        null,
+        payment.amount,
+        'Slot was taken by another booking',
+        payment.currency,
+      ),
+    );
+    refundService.enqueue(refund.id);
+
+    const patient = await prisma.patient.findUnique({
+      where: { id: payment.patientId },
+      select: { userId: true },
+    });
+    if (patient) {
+      void notify(
+        patient.userId,
+        'PAYMENT_REFUND_INITIATED',
+        'Slot no longer available',
+        'The slot you paid for was taken by another booking. Your payment is being refunded automatically.',
+        { orderId, refundId: refund.id },
+      ).catch((e: unknown) => logger.warn(`conflict refund notify failed: ${(e as Error).message}`));
+    }
+    logger.warn(`payment ${payment.id} lost the slot race; refund ${refund.id} queued`);
+  } catch (e: unknown) {
+    logger.error(`auto-refund of conflicted payment ${orderId} failed: ${(e as Error).message}`);
+  }
+}
 
 async function scheduleReminders(appointmentId: string, userId: string, instant: Date) {
   const { reminderQueue } = await import('../jobs/queues');
@@ -51,6 +109,94 @@ async function scheduleReminders(appointmentId: string, userId: string, instant:
   }
 }
 
+// Create the hold + payment order inside one transaction. The advisory lock
+// serializes concurrent bookings for the same doctor/date so the availability
+// read and the hold insert cannot interleave.
+async function createHoldAndPayment(input: {
+  doctorId: string;
+  currency: string;
+  patientId: string;
+  dto: CreateAppointmentDto;
+  payable: number;
+  discount: number;
+  couponId: string | null;
+}) {
+  const { doctorId, currency, patientId, dto, payable, discount, couponId } = input;
+  return prisma.$transaction(async (tx) => {
+    await lockDoctorDate(tx, doctorId, dto.appointmentDate);
+    // Drop stale holds first so the partial unique index never blocks a slot
+    // that is actually free again.
+    await tx.appointmentHold.updateMany({
+      where: {
+        doctorId,
+        appointmentDate: new Date(dto.appointmentDate),
+        status: 'ACTIVE',
+        holdExpiresAt: { lt: new Date() },
+      },
+      data: { status: 'EXPIRED' },
+    });
+
+    const slots = await availabilityService.getBookableSlots(
+      doctorId,
+      dto.appointmentDate,
+      dto.consultationType,
+      dto.clinicId,
+      tx,
+    );
+    if (!slots.includes(dto.startTime)) throw Errors.slotUnavailable();
+
+    const window = await availabilityService.resolveSlotWindow(
+      doctorId,
+      dto.appointmentDate,
+      dto.startTime,
+      dto.clinicId,
+      tx,
+    );
+
+    const hold = await tx.appointmentHold.create({
+      data: {
+        doctorId,
+        patientId,
+        clinicId: dto.clinicId ?? null,
+        appointmentDate: new Date(dto.appointmentDate),
+        startTime: dto.startTime,
+        endTime: window.endTime,
+        timezone: window.timezone,
+        consultationType: dto.consultationType,
+        status: 'ACTIVE',
+        holdExpiresAt: new Date(Date.now() + HOLD_TTL_MS),
+        // Coupon context carried into the confirm transaction (§20.2/§29.2).
+        couponId,
+        discountAmount: discount,
+        reason: dto.reason,
+      },
+    });
+
+    const payment = await tx.payment.create({
+      data: {
+        patientId,
+        doctorId,
+        gateway: env.PAYMENT_GATEWAY,
+        orderId: `ord_${hold.id}`,
+        amount: payable,
+        status: 'CREATED',
+      },
+    });
+
+    return {
+      holdId: hold.id,
+      paymentId: payment.id,
+      orderId: payment.orderId,
+      holdExpiresAt: hold.holdExpiresAt,
+      payable,
+      currency,
+      discount,
+      couponId,
+      reason: dto.reason,
+    };
+  });
+}
+
 export const appointmentService = {
   // ---------- CREATE BOOKING (hold + payment order) — §20.2 ----------
 
@@ -68,15 +214,6 @@ export const appointmentService = {
     const doctor = await prisma.doctor.findUnique({ where: { id: dto.doctorId } });
     if (!doctor) throw Errors.notFound('Doctor');
 
-    // Clinic context (§53): resolve the location timezone used for the hold,
-    // reminder scheduling and the stored appointment instant.
-    let clinicTimezone = env.DEFAULT_TIMEZONE;
-    if (dto.clinicId) {
-      const clinic = await prisma.clinic.findUnique({ where: { id: dto.clinicId } });
-      if (!clinic) throw Errors.notFound('Clinic');
-      clinicTimezone = clinic.timezone;
-    }
-
     // Server-side price (never trust client amounts, §1.3).
     const fee = doctor.consultationFee;
     let discount = 0;
@@ -88,61 +225,26 @@ export const appointmentService = {
     }
     const payable = Math.max(0, fee - discount);
 
-    // Re-check availability immediately before creating the hold.
-    const slots = await availabilityService.getBookableSlots(
-      doctor.id,
-      dto.appointmentDate,
-      dto.consultationType,
-      dto.clinicId,
-    );
-    if (!slots.includes(dto.startTime)) throw Errors.slotUnavailable();
-
-    const order = await prisma.$transaction(async (tx) => {
-      const hold = await tx.appointmentHold.create({
-        data: {
-          doctorId: doctor.id,
-          patientId,
-          clinicId: dto.clinicId ?? null,
-          appointmentDate: new Date(dto.appointmentDate),
-          startTime: dto.startTime,
-          endTime: addMinutes(dto.startTime, defaultSlotDuration()),
-          timezone: clinicTimezone,
-          consultationType: dto.consultationType,
-          status: 'ACTIVE',
-          holdExpiresAt: new Date(Date.now() + HOLD_TTL_MS),
-          // Coupon context carried into the confirm transaction (§20.2/§29.2).
-          couponId,
-          discountAmount: discount,
-          reason: dto.reason,
-        },
-      });
-
-      const payment = await tx.payment.create({
-        data: {
-          patientId,
-          doctorId: doctor.id,
-          gateway: env.PAYMENT_GATEWAY,
-          orderId: `ord_${hold.id}`,
-          amount: payable,
-          status: 'CREATED',
-        },
-      });
-
-      return {
-        holdId: hold.id,
-        paymentId: payment.id,
-        orderId: payment.orderId,
-        holdExpiresAt: hold.holdExpiresAt,
-        payable,
+    let order: Awaited<ReturnType<typeof createHoldAndPayment>>;
+    try {
+      order = await createHoldAndPayment({
+        doctorId: doctor.id,
         currency: doctor.currency,
+        patientId,
+        dto,
+        payable,
         discount,
         couponId,
-        reason: dto.reason,
-      };
-    });
+      });
+    } catch (e: unknown) {
+      const err = e as { code?: string };
+      if (err?.code === 'P2002' || err?.code === '23505') throw Errors.slotUnavailable();
+      throw e;
+    }
 
-    // §31.1: the booking request was recorded (hold + payment order).
-    void notify(
+    // §31.1: the booking request was recorded (hold + payment order). Awaited so
+    // the in-app notification exists before the 201 response (outside the tx).
+    await notify(
       userId,
       'APPOINTMENT_CREATED',
       'Appointment requested',
@@ -288,7 +390,10 @@ export const appointmentService = {
     } catch (e: unknown) {
       // PostgreSQL unique violation => slot taken by a concurrent request.
       const err = e as { code?: string };
-      if (err?.code === 'P2002' || err?.code === '23505') throw Errors.slotUnavailable();
+      if (err?.code === 'P2002' || err?.code === '23505') {
+        await refundSlotConflict(orderId);
+        throw Errors.slotUnavailable();
+      }
       throw e;
     }
   },
@@ -303,6 +408,9 @@ export const appointmentService = {
   ): Promise<{ data: unknown[]; total: number }> {
     const empty = { data: [] as unknown[], total: 0 };
     const pagination = { skip: (page - 1) * limit, take: limit };
+    if (status && !APPOINTMENT_STATUSES.has(status)) {
+      throw Errors.validation([{ path: ['status'], message: 'Unknown appointment status' }]);
+    }
     const statusFilter = status ? { status: status as never } : {};
 
     if (actor.role === 'PATIENT') {
@@ -357,7 +465,12 @@ export const appointmentService = {
     });
     if (!appt) throw Errors.notFound('Appointment');
 
-    const toStatus = actor.role === 'DOCTOR' ? 'CANCELLED_BY_DOCTOR' : 'CANCELLED_BY_PATIENT';
+    const toStatus =
+      actor.role === 'DOCTOR'
+        ? 'CANCELLED_BY_DOCTOR'
+        : actor.role === 'ADMIN'
+          ? 'CANCELLED_BY_ADMIN'
+          : 'CANCELLED_BY_PATIENT';
     assertTransition(appt.status, toStatus);
 
     const hoursToAppt = (apptInstant(appt).getTime() - Date.now()) / 36e5;
@@ -441,7 +554,34 @@ export const appointmentService = {
     assertTransition(appt.status, 'RESCHEDULED');
 
     const created = await performReschedule(appt, newDate, newStart);
-    notifyPatientReschedule(appt.patientId, created.id, 'Your appointment has been rescheduled.');
+    notifyReschedule(
+      appt.patientId,
+      appt.doctorId,
+      created.id,
+      'Your appointment has been rescheduled.',
+    );
+    return created;
+  },
+
+  // ---------- DOCTOR RESCHEDULE — doc §2.2 ("reschedule according to policy") ----------
+
+  async doctorReschedule(
+    doctorProfileId: string,
+    appointmentId: string,
+    newDate: string,
+    newStart: string,
+  ) {
+    const appt = await prisma.appointment.findUnique({ where: { id: appointmentId } });
+    if (!appt || appt.doctorId !== doctorProfileId) throw Errors.forbidden();
+    assertTransition(appt.status, 'RESCHEDULED');
+
+    const created = await performReschedule(appt, newDate, newStart);
+    notifyReschedule(
+      appt.patientId,
+      appt.doctorId,
+      created.id,
+      'Your appointment was rescheduled by your doctor.',
+    );
     return created;
   },
 
@@ -459,8 +599,9 @@ export const appointmentService = {
     void adminId; // audit log is written by the admin controller
 
     const created = await performReschedule(appt, newDate, newStart);
-    notifyPatientReschedule(
+    notifyReschedule(
       appt.patientId,
+      appt.doctorId,
       created.id,
       'Your appointment was rescheduled by our support team.',
     );
@@ -628,16 +769,27 @@ interface RescheduleSubject {
 }
 
 async function performReschedule(appt: RescheduleSubject, newDate: string, newStart: string) {
-  const slots = await availabilityService.getBookableSlots(
-    appt.doctorId,
-    newDate,
-    appt.consultationType,
-    appt.clinicId ?? undefined,
-  );
-  if (!slots.includes(newStart)) throw Errors.slotUnavailable();
-
   try {
     return await prisma.$transaction(async (tx) => {
+      await lockDoctorDate(tx, appt.doctorId, newDate);
+
+      const slots = await availabilityService.getBookableSlots(
+        appt.doctorId,
+        newDate,
+        appt.consultationType,
+        appt.clinicId ?? undefined,
+        tx,
+      );
+      if (!slots.includes(newStart)) throw Errors.slotUnavailable();
+
+      const window = await availabilityService.resolveSlotWindow(
+        appt.doctorId,
+        newDate,
+        newStart,
+        appt.clinicId ?? undefined,
+        tx,
+      );
+
       // 1. Create the NEW appointment first (unique index protects the new slot).
       const row = await tx.appointment.create({
         data: {
@@ -646,8 +798,8 @@ async function performReschedule(appt: RescheduleSubject, newDate: string, newSt
           clinicId: appt.clinicId,
           appointmentDate: new Date(newDate),
           startTime: newStart,
-          endTime: addMinutes(newStart, defaultSlotDuration()),
-          timezone: appt.timezone,
+          endTime: window.endTime,
+          timezone: window.timezone,
           consultationType: appt.consultationType,
           status: 'CONFIRMED',
           fee: appt.fee,
@@ -672,14 +824,23 @@ async function performReschedule(appt: RescheduleSubject, newDate: string, newSt
   }
 }
 
-function notifyPatientReschedule(patientId: string, appointmentId: string, message: string) {
-  void patientUserId(patientId)
-    .then((uid) =>
-      uid
-        ? notify(uid, 'APPOINTMENT_RESCHEDULED', 'Appointment rescheduled', message, {
-            appointmentId,
-          })
-        : undefined,
+function notifyReschedule(
+  patientId: string,
+  doctorId: string,
+  appointmentId: string,
+  message: string,
+) {
+  void Promise.all([patientUserId(patientId), doctorUserId(doctorId)])
+    .then(([patientUser, doctorUser]) =>
+      Promise.all(
+        [patientUser, doctorUser]
+          .filter((uid): uid is string => !!uid)
+          .map((uid) =>
+            notify(uid, 'APPOINTMENT_RESCHEDULED', 'Appointment rescheduled', message, {
+              appointmentId,
+            }),
+          ),
+      ),
     )
     .catch((e: unknown) => logger.warn(`reschedule notify failed: ${(e as Error).message}`));
 }

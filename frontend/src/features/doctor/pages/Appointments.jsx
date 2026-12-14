@@ -19,6 +19,7 @@ const TABS = [
   { value: 'NO_SHOW', label: 'No-show' },
   { value: 'CANCELLED_BY_DOCTOR', label: 'Cancelled by me' },
   { value: 'CANCELLED_BY_PATIENT', label: 'Cancelled by patient' },
+  { value: 'CANCELLED_BY_ADMIN', label: 'Cancelled by support' },
 ];
 
 const dateLabel = (value) => formatDate(`${String(value).slice(0, 10)}T12:00:00`);

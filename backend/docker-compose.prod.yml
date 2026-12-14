@@ -12,6 +12,7 @@ x-api: &api
   env_file: .env
   environment:
     NODE_ENV: production
+    PORT: "4000"
     DATABASE_URL: postgresql://${POSTGRES_USER:-app_user}:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB:-doctor_appt}?schema=public&connection_limit=10&pool_timeout=20
     REDIS_URL: redis://redis:6379
     ENABLE_JOBS: "false"
@@ -47,7 +48,7 @@ x-api: &api
   mem_limit: 512m
   read_only: true
   tmpfs:
-    - /tmp
+    - /tmp:rw,noexec,nosuid,size=64m
   cap_drop:
     - ALL
   security_opt:
@@ -116,13 +117,13 @@ services:
       - data
     logging: *default-logging
 
-  api-1:
+  api:
     <<: *api
-    container_name: doctor-api-1
-
-  api-2:
-    <<: *api
-    container_name: doctor-api-2
+    # Compose creates N containers under the single DNS name `api`. Nginx
+    # re-resolves that name (upstream `resolve`) and Prometheus uses DNS SD,
+    # so scaling up/down is just `docker compose up -d --scale api=3`.
+    deploy:
+      replicas: ${API_REPLICAS:-2}
 
   worker:
     build:
@@ -167,7 +168,7 @@ services:
     mem_limit: 512m
     read_only: true
     tmpfs:
-      - /tmp
+      - /tmp:rw,noexec,nosuid,size=64m
     cap_drop:
       - ALL
     security_opt:
@@ -191,25 +192,38 @@ services:
       - ./nginx/certs:/etc/nginx/certs:ro
       - ./nginx/certbot:/var/www/certbot
     depends_on:
-      api-1:
+      # Start with the API service rather than blocking on every replica's
+      # health: `resolve` picks up replicas once Docker DNS has them and passive
+      # failover keeps serving while a replica is still booting.
+      api:
         condition: service_started
-      api-2:
-        condition: service_started
+    healthcheck:
+      # `nginx -t` is guaranteed present in the official image and catches a
+      # broken config/cert mount without depending on nc/wget applet variants.
+      test: ["CMD-SHELL", "nginx -t >/dev/null 2>&1 || exit 1"]
+      interval: 30s
+      timeout: 5s
+      start_period: 10s
+      retries: 3
     restart: unless-stopped
     stop_grace_period: 10s
     mem_limit: 128m
     read_only: true
     tmpfs:
-      - /var/cache/nginx
-      - /var/run
-      - /var/log/nginx
-    # The official nginx image starts as root, chowns its temp dirs, then
-    # drops workers to the nginx user. These are the minimum capabilities
-    # needed for that; everything else is dropped.
+      - /var/cache/nginx:rw,noexec,nosuid,size=64m
+      - /var/run:rw,noexec,nosuid,size=8m
+    # Do not tmpfs /var/log/nginx: the image symlinks access.log/error.log to
+    # stdout/stderr, and a tmpfs mount would hide those symlinks.
+    # The official nginx image starts as root, binds 80/443, chowns its temp
+    # dirs, then drops workers to the nginx user. These are the minimum
+    # capabilities needed for that; everything else is dropped.
     cap_drop:
       - ALL
     cap_add:
       - CHOWN
+      - DAC_OVERRIDE
+      - KILL
+      - NET_BIND_SERVICE
       - SETGID
       - SETUID
     security_opt:
@@ -233,9 +247,7 @@ services:
     depends_on:
       alertmanager:
         condition: service_started
-      api-1:
-        condition: service_started
-      api-2:
+      api:
         condition: service_started
     restart: unless-stopped
     mem_limit: 256m

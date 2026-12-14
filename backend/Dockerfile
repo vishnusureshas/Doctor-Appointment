@@ -33,7 +33,7 @@ COPY --from=deps /app/node_modules/.prisma ./node_modules/.prisma
 COPY --from=deps /app/node_modules/@prisma ./node_modules/@prisma
 COPY --from=build /app/dist ./dist
 
-RUN mkdir -p uploads && chown -R node:node /app
+RUN mkdir -p uploads && chown -R node:node uploads
 USER node
 
 EXPOSE 4000

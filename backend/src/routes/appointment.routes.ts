@@ -36,7 +36,7 @@ appointmentRoutes.post(
 );
 appointmentRoutes.post(
   '/:id/reschedule',
-  requireRole('PATIENT'),
+  requireRole('PATIENT', 'DOCTOR'),
   requireAppointmentAccess,
   validate(rescheduleAppointmentSchema),
   appointmentController.reschedule,

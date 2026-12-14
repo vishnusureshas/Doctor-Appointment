@@ -18,7 +18,9 @@ export async function validateBookingSlot(dto: {
   if (!doctor.isActive) throw Errors.forbidden(); // 3
   if (!/^\d{4}-\d{2}-\d{2}$/.test(dto.appointmentDate)) throw Errors.validation([]); // 4
   const dayStart = new Date(`${dto.appointmentDate}T00:00:00Z`);
-  if (dayStart < new Date(new Date().toDateString())) {
+  const todayUtc = new Date();
+  todayUtc.setUTCHours(0, 0, 0, 0);
+  if (dayStart < todayUtc) {
     throw new AppError(422, 'INVALID_DATE', 'Date is in the past');
   } // 5
   if (!doctor.consultationTypes.includes(dto.consultationType as never)) {

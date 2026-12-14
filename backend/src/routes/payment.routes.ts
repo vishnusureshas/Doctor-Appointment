@@ -38,7 +38,7 @@ paymentRoutes.post(
   validate(verifyPaymentSchema),
   paymentController.verify,
 );
-paymentRoutes.get('/:id', paymentController.getOne);
+paymentRoutes.get('/:id', requireRole('PATIENT', 'DOCTOR'), paymentController.getOne);
 
 // §49 convenience alias of POST /admin/payments/:id/refund — same handler,
 // still gated by the payments.refund permission.

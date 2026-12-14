@@ -13,5 +13,10 @@ alerting:
 scrape_configs:
   - job_name: backend
     metrics_path: /metrics
-    static_configs:
-      - targets: ["api-1:4000", "api-2:4000"]
+    # Docker's embedded DNS returns one A record per `api` replica, so
+    # Prometheus automatically picks up replicas added/removed by Compose.
+    dns_sd_configs:
+      - names: ["api"]
+        type: A
+        port: 4000
+        refresh_interval: 15s

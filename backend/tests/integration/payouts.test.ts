@@ -48,7 +48,7 @@ describe('DOCTOR PAYOUTS (§30)', () => {
     const { patient } = await createPatient();
     const first = await seedEarning(doctor.id, patient.id);
     const second = await seedEarning(doctor.id, patient.id, 27000);
-    const header = await adminHeader(['payments.read', 'payments.refund']);
+    const header = await adminHeader(['payouts.read', 'payouts.write']);
 
     const list = await api()
       .get('/api/v1/admin/payouts')
@@ -101,7 +101,7 @@ describe('DOCTOR PAYOUTS (§30)', () => {
       where: { id: earning.id },
       data: { payoutStatus: 'FAILED', payoutError: 'provider timeout' },
     });
-    const header = await adminHeader(['payments.read', 'payments.refund']);
+    const header = await adminHeader(['payouts.read', 'payouts.write']);
 
     const failed = await api()
       .get('/api/v1/admin/payouts?status=FAILED')
@@ -132,7 +132,7 @@ describe('DOCTOR PAYOUTS (§30)', () => {
         payoutReference: 'payout_queued_1',
       },
     });
-    const header = await adminHeader(['payments.read', 'payments.refund']);
+    const header = await adminHeader(['payouts.read', 'payouts.write']);
 
     const sync = await api()
       .post(`/api/v1/admin/payouts/${doctor.id}/sync`)

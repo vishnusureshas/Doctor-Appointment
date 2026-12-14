@@ -37,6 +37,12 @@ const server = setupServer(
       pagination: { page: 1, limit: 1, total: 0, totalPages: 0 },
     }),
   ),
+  http.post(`${BASE}/notifications/device-tokens`, () =>
+    HttpResponse.json({ success: true, message: 'Registered', data: null }),
+  ),
+  http.delete(`${BASE}/notifications/device-tokens/:token`, () =>
+    HttpResponse.json({ success: true, message: 'Removed', data: null }),
+  ),
   http.get(`${BASE}/admin/users`, () =>
     HttpResponse.json({
       success: true,

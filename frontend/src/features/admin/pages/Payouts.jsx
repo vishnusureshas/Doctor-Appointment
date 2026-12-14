@@ -97,7 +97,7 @@ export default function AdminPayouts() {
       key: 'actions',
       label: '',
       render: (row) => {
-        if (!can('payments.refund')) return null;
+        if (!can('payouts.write')) return null;
         const hasPending = Boolean(row.statuses.PENDING);
         const hasFailed = Boolean(row.statuses.FAILED);
         const hasProcessing = Boolean(row.statuses.PROCESSING);

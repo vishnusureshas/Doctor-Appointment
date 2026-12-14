@@ -1,8 +1,10 @@
 import type { RequestHandler } from 'express';
+import type { UserRole } from '@prisma/client';
 import { medicalRecordService } from '../services/medicalRecord.service';
 import { prisma } from '../config/prisma';
 import { verifyFileSignature, decodeKey, isSafeFileKey } from '../utils/signedUrl';
 import { createPrivateFileUrl, readPrivateFile } from '../utils/storage';
+import { audit } from '../utils/audit';
 import { ok } from '../utils/response';
 import { requireAuth } from '../utils/request';
 import { Errors } from '../utils/errors';
@@ -15,16 +17,34 @@ async function assertFileAccess(
   role: string,
   fileKey: string,
 ): Promise<boolean> {
+  // §26: every admin access to sensitive medical/verification files is audited.
+  const auditAdminAccess = async (resource: string) => {
+    await audit({
+      actorId: userId,
+      actorRole: role as UserRole,
+      action: 'FILE_ACCESS',
+      resource,
+      resourceId: fileKey,
+    });
+  };
+
   // Doctor verification documents (§17): owner doctor or admins only.
   if (fileKey.startsWith('doctors/')) {
     const doctorId = fileKey.split('/')[1];
     const doctor = await prisma.doctor.findUnique({ where: { id: doctorId } });
     if (doctor?.userId === userId) return true;
-    return role === 'ADMIN' || role === 'SUPER_ADMIN';
+    if (role === 'ADMIN' || role === 'SUPER_ADMIN') {
+      await auditAdminAccess('doctor_document');
+      return true;
+    }
+    return false;
   }
   // Patient medical records (§26).
   if (fileKey.startsWith('records/')) {
-    if (role === 'ADMIN' || role === 'SUPER_ADMIN') return true; // audited admin access
+    if (role === 'ADMIN' || role === 'SUPER_ADMIN') {
+      await auditAdminAccess('medical_record');
+      return true;
+    }
     return medicalRecordService.canAccessFile(userId, role, fileKey);
   }
   return false;

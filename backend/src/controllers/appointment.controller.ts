@@ -54,12 +54,22 @@ export const appointmentController = {
 
   reschedule: (async (req, res, next) => {
     try {
-      const created = await appointmentService.reschedule(
-        requireProfileId(req),
-        req.params.id,
-        req.body.appointmentDate,
-        req.body.startTime,
-      );
+      const auth = requireAuth(req);
+      const created =
+        auth.role === 'DOCTOR'
+          ? await appointmentService.doctorReschedule(
+              requireProfileId(req),
+              req.params.id,
+              req.body.appointmentDate,
+              req.body.startTime,
+            )
+          : // Only a PATIENT can reach here (route RBAC); keep the ownership check.
+            await appointmentService.reschedule(
+              requireProfileId(req),
+              req.params.id,
+              req.body.appointmentDate,
+              req.body.startTime,
+            );
       ok(res, 'Appointment rescheduled', created, 201);
     } catch (e) {
       next(e);
