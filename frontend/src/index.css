@@ -21,6 +21,28 @@
     @apply bg-gradient-to-r from-brand-600 via-brand-500 to-accent-500 bg-clip-text text-transparent;
   }
 
+  .scrollbar-slim {
+    scrollbar-width: thin;
+    scrollbar-color: rgba(148, 163, 184, 0.5) transparent;
+  }
+
+  .scrollbar-slim::-webkit-scrollbar {
+    width: 6px;
+  }
+
+  .scrollbar-slim::-webkit-scrollbar-track {
+    background: transparent;
+  }
+
+  .scrollbar-slim::-webkit-scrollbar-thumb {
+    background-color: rgba(148, 163, 184, 0.45);
+    border-radius: 9999px;
+  }
+
+  .scrollbar-slim:hover::-webkit-scrollbar-thumb {
+    background-color: rgba(100, 116, 139, 0.6);
+  }
+
   .bg-hero-grid {
     background-image:
       linear-gradient(to right, rgba(148, 163, 184, 0.14) 1px, transparent 1px),

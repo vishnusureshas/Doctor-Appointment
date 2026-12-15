@@ -45,10 +45,21 @@ export default {
           '0%': { opacity: '0', transform: 'translateY(18px)' },
           '100%': { opacity: '1', transform: 'translateY(0)' },
         },
+        'progress-slide': {
+          '0%': { transform: 'translateX(-110%)' },
+          '100%': { transform: 'translateX(320%)' },
+        },
+        'pulse-ring': {
+          '0%': { transform: 'scale(0.9)', opacity: '0.7' },
+          '70%': { transform: 'scale(1.55)', opacity: '0' },
+          '100%': { transform: 'scale(1.55)', opacity: '0' },
+        },
       },
       animation: {
         float: 'float 6s ease-in-out infinite',
         'fade-up': 'fade-up 0.7s cubic-bezier(0.22, 1, 0.36, 1) both',
+        'progress-slide': 'progress-slide 1.4s ease-in-out infinite',
+        'pulse-ring': 'pulse-ring 2.2s cubic-bezier(0.4, 0, 0.6, 1) infinite',
       },
     },
   },
