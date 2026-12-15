@@ -70,24 +70,26 @@ export const authService = {
     });
 
     // §31.1: welcome notification for the new account.
-    void notify(
-      user.id,
-      'ACCOUNT_CREATED',
-      'Welcome to Doctor Appointments',
-      'Your patient account has been created. Verify your email to get started.',
-      {},
-      defaultChannels(),
-    ).catch((e: unknown) => logger.warn(`ACCOUNT_CREATED notify failed: ${(e as Error).message}`));
-    // §31.5: verification email carries the raw token (EMAIL channel activates
-    // only when SMTP_URL is configured; the IN_APP row is always created).
-    void notify(
-      user.id,
-      'EMAIL_VERIFICATION',
-      'Verify your email address',
-      'Use the link in this email to verify your account.',
-      { token: verifyToken },
-      defaultChannels(),
-    ).catch((e: unknown) => logger.warn(`verification notify failed: ${(e as Error).message}`));
+    await Promise.all([
+      notify(
+        user.id,
+        'ACCOUNT_CREATED',
+        'Welcome to Doctor Appointments',
+        'Your patient account has been created. Verify your email to get started.',
+        {},
+        defaultChannels(),
+      ).catch((e: unknown) => logger.warn(`ACCOUNT_CREATED notify failed: ${(e as Error).message}`)),
+      // §31.5: verification email carries the raw token (EMAIL channel activates
+      // only when SMTP_URL is configured; the IN_APP row is always created).
+      notify(
+        user.id,
+        'EMAIL_VERIFICATION',
+        'Verify your email address',
+        'Use the link in this email to verify your account.',
+        { token: verifyToken },
+        defaultChannels(),
+      ).catch((e: unknown) => logger.warn(`verification notify failed: ${(e as Error).message}`)),
+    ]);
     // Dev fallback while no SMTP provider is configured.
     if (env.NODE_ENV !== 'production') {
       logger.warn(`[dev] email verification token for ${input.email}: ${verifyToken}`);
@@ -127,7 +129,7 @@ export const authService = {
 
     // §31.1/§31.6: welcome notification for the doctor account, then alert
     // every active admin that a registration awaits verification.
-    void notify(
+    await notify(
       result.user.id,
       'ACCOUNT_CREATED',
       'Welcome to Doctor Appointments',
