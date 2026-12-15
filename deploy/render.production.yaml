@@ -67,7 +67,7 @@ services:
     branch: main
     rootDir: backend
     buildCommand: npm ci --include=dev && npx prisma generate && npm run build
-    preDeployCommand: npx prisma migrate deploy
+    preDeployCommand: npx prisma migrate deploy && npm run db:seed:rbac
     startCommand: npm start
     healthCheckPath: /health/ready
     autoDeployTrigger: off

@@ -1,28 +1,9 @@
+import 'dotenv/config';
 import { PrismaClient } from '@prisma/client';
 import argon2 from 'argon2';
+import { ensureAdminRbac } from './rbacSeed';
 
 const prisma = new PrismaClient();
-
-// Admin permission catalog (guide §2.3 / Appendix A)
-const ADMIN_PERMISSIONS = [
-  'dashboard.read',
-  'users.read', 'users.write', 'users.suspend',
-  'doctors.read', 'doctors.verify', 'doctors.reject', 'doctors.suspend',
-  'specializations.read', 'specializations.write',
-  'clinics.read', 'clinics.write',
-  'appointments.read', 'appointments.manage', 'appointments.cancel', 'appointments.reschedule',
-  'payments.read', 'payments.refund',
-  'payouts.read', 'payouts.write',
-  'medical_records.read',
-  'reviews.read', 'reviews.moderate',
-  'complaints.read', 'complaints.manage',
-  'coupons.read', 'coupons.write',
-  'reports.read', 'reports.export',
-  'cms.read', 'cms.write',
-  'settings.read', 'settings.write',
-  'admins.read', 'admins.write',
-  'audit_logs.read',
-];
 
 const SPECIALIZATIONS = [
   'Cardiology', 'Dermatology', 'Neurology', 'Pediatrics', 'Orthopedics',
@@ -74,46 +55,16 @@ const DEMO_DOCTOR = {
   registrationNumber: 'DEMO-REG-001',
 };
 
-// Non-super roles get a subset by default; super admin gets everything.
-const OPERATIONS_PERMISSIONS = [
-  'dashboard.read', 'users.read', 'doctors.read', 'doctors.verify', 'doctors.reject',
-  'clinics.read',
-  'appointments.read', 'appointments.manage', 'reviews.read', 'reviews.moderate',
-  'complaints.read', 'complaints.manage', 'reports.read',
-];
-const FINANCE_PERMISSIONS = [
-  'dashboard.read', 'payments.read', 'payments.refund', 'payouts.read', 'payouts.write',
-  'reports.read', 'reports.export',
-];
-
-async function ensureRole(name: string, permissionCodes: string[]) {
-  const role = await prisma.adminRole.upsert({
-    where: { name },
-    update: {},
-    create: { name },
-  });
-
-  for (const code of permissionCodes) {
-    const permission = await prisma.adminPermission.upsert({
-      where: { code },
-      update: {},
-      create: { code },
-    });
-    await prisma.rolePermission.upsert({
-      where: { roleId_permissionId: { roleId: role.id, permissionId: permission.id } },
-      update: {},
-      create: { roleId: role.id, permissionId: permission.id },
-    });
-  }
-  return role;
-}
-
 async function main() {
+  if (process.env.NODE_ENV === 'production' && process.env.ALLOW_DEMO_SEED !== 'true') {
+    throw new Error(
+      'Refusing to run the demo seed in production. Use npm run db:seed:rbac for RBAC/bootstrap data.',
+    );
+  }
+
   console.log('Seeding admin roles, permissions, specializations and super admin...');
 
-  const superAdminRole = await ensureRole('SUPER_ADMIN', ADMIN_PERMISSIONS);
-  await ensureRole('OPERATIONS', OPERATIONS_PERMISSIONS);
-  await ensureRole('FINANCE', FINANCE_PERMISSIONS);
+  const superAdminRole = await ensureAdminRbac(prisma);
 
   for (const name of SPECIALIZATIONS) {
     const slug = name.toLowerCase().replace(/\s+/g, '-');

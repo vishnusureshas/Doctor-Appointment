@@ -50,6 +50,46 @@ describe('ADMIN PERMISSIONS (§49.2)', () => {
   });
 });
 
+describe('ADMIN APPOINTMENT MANAGEMENT PERMISSIONS', () => {
+  beforeEach(resetDb);
+
+  const missingAppointmentId = '00000000-0000-4000-8000-000000000000';
+
+  it('allows appointments.manage to cancel and reschedule', async () => {
+    const { user } = await createAdmin(['appointments.manage']);
+    const headers = authHeader(tokenFor({ id: user.id, role: 'ADMIN' }));
+
+    const cancel = await api()
+      .post(`/api/v1/admin/appointments/${missingAppointmentId}/cancel`)
+      .set(headers)
+      .send({ reason: 'test' });
+    expect(cancel.status).toBe(404);
+
+    const reschedule = await api()
+      .post(`/api/v1/admin/appointments/${missingAppointmentId}/reschedule`)
+      .set(headers)
+      .send({ appointmentDate: '2030-01-07', startTime: '09:00' });
+    expect(reschedule.status).toBe(404);
+  });
+
+  it('denies appointment actions without manage or the specific permission', async () => {
+    const { user } = await createAdmin(['appointments.read']);
+    const headers = authHeader(tokenFor({ id: user.id, role: 'ADMIN' }));
+
+    const cancel = await api()
+      .post(`/api/v1/admin/appointments/${missingAppointmentId}/cancel`)
+      .set(headers)
+      .send({});
+    expect(cancel.status).toBe(403);
+
+    const reschedule = await api()
+      .post(`/api/v1/admin/appointments/${missingAppointmentId}/reschedule`)
+      .set(headers)
+      .send({ appointmentDate: '2030-01-07', startTime: '09:00' });
+    expect(reschedule.status).toBe(403);
+  });
+});
+
 describe('ADMIN LIST FILTERS & TOTALS (§32/§49)', () => {
   beforeEach(resetDb);
 

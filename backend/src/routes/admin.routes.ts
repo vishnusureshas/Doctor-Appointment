@@ -168,13 +168,13 @@ adminRoutes.post(
 adminRoutes.get('/appointments', requirePermission('appointments.read'), adminAppointmentController.list);
 adminRoutes.post(
   '/appointments/:id/cancel',
-  requirePermission('appointments.cancel'),
+  requirePermission('appointments.manage', 'appointments.cancel'),
   validate(adminSchemas.cancelAppointment),
   adminAppointmentController.cancel,
 );
 adminRoutes.post(
   '/appointments/:id/reschedule',
-  requirePermission('appointments.reschedule'),
+  requirePermission('appointments.manage', 'appointments.reschedule'),
   validate(adminSchemas.rescheduleAppointment),
   adminAppointmentController.reschedule,
 );

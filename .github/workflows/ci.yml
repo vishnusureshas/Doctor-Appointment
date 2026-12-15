@@ -412,6 +412,12 @@ jobs:
           DATABASE_URL: ${{ secrets.PROD_DATABASE_URL }}
         run: npx prisma migrate deploy
 
+      - name: Seed production RBAC
+        if: steps.check.outputs.skip == 'false'
+        env:
+          DATABASE_URL: ${{ secrets.PROD_DATABASE_URL }}
+        run: npm run db:seed:rbac
+
   deploy-backend:
     needs: [backend, frontend, docker, migrate-production]
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'

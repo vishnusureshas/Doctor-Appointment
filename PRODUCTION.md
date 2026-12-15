@@ -152,8 +152,8 @@ deployment or as a reference for the edge configuration.
   live smoke tests. `keepalive.yml` warms the free services; `loadtest.yml` is a
   manual k6 workflow.
 - `deploy/render.production.yaml` is the paid production reference: 2+ web
-  instances, a dedicated worker, pre-deploy migrations, an environment group,
-  and S3 uploads.
+  instances, a dedicated worker, pre-deploy migrations plus RBAC seeding, an
+  environment group, and S3 uploads.
 - Netlify demo headers in `netlify.toml`: HSTS, nosniff, frame deny,
   referrer policy, permissions policy, immutable asset caching, API no-store.
   The Netlify build command also runs frontend lint/tests before building.
@@ -239,6 +239,11 @@ Set SMTP values and any provider credentials used by the application. Do not
 reuse development/demo secrets. See `backend/.env.example` and
 `backend/src/config/env.ts` for the complete contract.
 
+For the first super admin on a fresh database, pass
+`SUPER_ADMIN_EMAIL`, `SUPER_ADMIN_PASSWORD` (12+ characters), and optionally
+`SUPER_ADMIN_FULL_NAME` to the one-time bootstrap command. Prefer passing them
+to a single command instead of storing the password in `backend/.env`.
+
 The reference Compose file builds `DATABASE_URL` from `POSTGRES_PASSWORD`. Use a
 URL-safe password (letters, digits, `-`, `_`, `.`, `~`) or edit the connection
 string/URL-encode the password if it contains reserved characters such as
@@ -272,13 +277,34 @@ Prometheus, Alertmanager, and Grafana bind to `127.0.0.1:9090`, `:9093`, and
 `:3000` respectively. Use an SSH tunnel or an authenticated reverse proxy; do
 not expose the monitoring UIs publicly.
 
-The one-shot `migrate` service runs `prisma migrate deploy` before the API
-containers start. Run the seed only for a new demo/staging database, from a
-machine with the backend dev dependencies:
+The one-shot `migrate` service runs `prisma migrate deploy` and then
+`npm run db:seed:rbac` before the API containers start. The RBAC seed is
+idempotent, safe to run on every deploy, and creates/updates only the
+`SUPER_ADMIN`, `OPERATIONS`, and `FINANCE` roles and permission catalog. It does
+not create demo patients, doctors, clinics, or other sample data.
+
+Create the first super admin once:
+
+```sh
+cd backend
+docker compose -f docker-compose.prod.yml run --rm \
+  -e SUPER_ADMIN_EMAIL=admin@example.com \
+  -e SUPER_ADMIN_PASSWORD='<12+ random chars>' \
+  -e SUPER_ADMIN_FULL_NAME='Super Admin' \
+  migrate
+```
+
+If the email already exists as a super admin, the password is left unchanged.
+If it exists as any other role, the command fails instead of escalating it.
+
+The full demo seed creates fixed demo accounts and sample clinics. It is for a
+new demo/staging database only and refuses to run with `NODE_ENV=production`
+unless `ALLOW_DEMO_SEED=true` is explicitly set:
 
 ```sh
 cd backend
 export DATABASE_URL="postgresql://..."
+export NODE_ENV=development
 npx prisma migrate deploy
 npm run db:seed
 ```
@@ -341,11 +367,12 @@ Recommended baseline:
 - Centralized logs, metrics, uptime checks, and error tracking.
 
 `deploy/render.production.yaml` is a starting blueprint for this model: two web
-instances, a dedicated worker, a shared environment group, `preDeployCommand`
-migrations (`RUN_MIGRATIONS_ON_BOOT=false`), and S3 uploads. It uses the direct
-Neon URL so pre-deploy migrations work without Prisma `directUrl`; switch to a
-pooled app URL only after adding `directUrl` support (or run migrations solely
-through the CI `migrate-production` job). Apply it as a separate Render
+instances, a dedicated worker, a shared environment group, a `preDeployCommand`
+that runs migrations plus RBAC seeding (`RUN_MIGRATIONS_ON_BOOT=false`), and S3
+uploads. It uses the direct Neon URL so pre-deploy migrations work without Prisma
+`directUrl`; switch to a pooled app URL only after adding `directUrl` support
+(or run migrations solely through the CI `migrate-production` job). Apply it as
+a separate Render
 Blueprint, replace the domain, and fill every `sync: false` value. Keep
 `ENABLE_JOBS=false` on web instances and `true` only on the worker.
 

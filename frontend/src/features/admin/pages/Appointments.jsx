@@ -35,6 +35,7 @@ const STATUSES = [
 
 export default function AdminAppointments() {
   const { can } = usePermissions();
+  const canManageAppointments = can('appointments.manage');
   const [page, setPage] = useState(1);
   const [filters, setFilters] = useState({ status: '', from: '', to: '', doctorId: '', patientId: '' });
   const [cancelTarget, setCancelTarget] = useState(null);
@@ -116,12 +117,12 @@ export default function AdminAppointments() {
       render: (row) =>
         ['PENDING_PAYMENT', 'CONFIRMED'].includes(row.status) ? (
           <div className="flex gap-1">
-            {can('appointments.reschedule') ? (
+            {canManageAppointments || can('appointments.reschedule') ? (
               <Button variant="ghost" onClick={() => setRescheduleTarget(row)}>
                 Reschedule
               </Button>
             ) : null}
-            {can('appointments.cancel') ? (
+            {canManageAppointments || can('appointments.cancel') ? (
               <Button variant="ghost" onClick={() => setCancelTarget(row)}>
                 Cancel
               </Button>

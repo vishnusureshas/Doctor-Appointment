@@ -14,7 +14,8 @@ COPY src ./src
 RUN npm run build
 
 FROM deps AS migrate
-CMD ["npx", "prisma", "migrate", "deploy"]
+COPY tsconfig.json ./
+CMD ["sh", "-c", "npx prisma migrate deploy && npm run db:seed:rbac"]
 
 FROM node:20-slim AS runtime
 WORKDIR /app

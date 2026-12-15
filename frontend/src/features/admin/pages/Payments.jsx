@@ -16,7 +16,16 @@ import { handleApiError } from '../../../utils/errors';
 import { formatMoney } from '../../../utils/format';
 import { usePermissions } from '../../../utils/permissions';
 
-const STATUSES = ['', 'PENDING', 'PROCESSING', 'SUCCESS', 'FAILED', 'REFUNDED', 'PARTIALLY_REFUNDED'];
+const STATUSES = [
+  '',
+  'CREATED',
+  'PENDING',
+  'SUCCESS',
+  'FAILED',
+  'REFUND_PENDING',
+  'REFUNDED',
+  'PARTIALLY_REFUNDED',
+];
 
 export default function AdminPayments() {
   const { can } = usePermissions();

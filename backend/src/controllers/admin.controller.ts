@@ -26,6 +26,16 @@ const paging = (req: { query: Record<string, unknown> }) => parsePagination(req.
 
 const str = (v: unknown) => (typeof v === 'string' ? v : undefined);
 
+const PAYMENT_STATUSES = [
+  'CREATED',
+  'PENDING',
+  'SUCCESS',
+  'FAILED',
+  'REFUND_PENDING',
+  'REFUNDED',
+  'PARTIALLY_REFUNDED',
+] as const;
+
 // §33.1: ranges above this row count are exported as background jobs instead
 // of blocking the request.
 const EXPORT_SYNC_ROW_LIMIT = 1000;
@@ -303,7 +313,13 @@ export const adminPaymentController = {
   list: (async (req, res, next) => {
     try {
       const { page, limit } = paging(req);
-      const where = req.query.status ? { status: req.query.status as never } : {};
+      const status = str(req.query.status)?.toUpperCase();
+      if (status && !PAYMENT_STATUSES.includes(status as (typeof PAYMENT_STATUSES)[number])) {
+        throw Errors.validation([
+          { path: ['status'], message: `status must be one of: ${PAYMENT_STATUSES.join(', ')}` },
+        ]);
+      }
+      const where = status ? { status: status as never } : {};
       const [data, total] = await Promise.all([
         prisma.payment.findMany({
           where,
