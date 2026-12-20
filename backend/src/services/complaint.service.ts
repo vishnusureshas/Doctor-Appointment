@@ -13,6 +13,16 @@ type UpdateInput = z.infer<typeof updateComplaintSchema>;
 // Complaints (guide §28): OPEN -> IN_PROGRESS -> RESOLVED | REJECTED.
 // Every change is audited by the caller.
 
+const COMPLAINT_STATUSES = ['OPEN', 'IN_PROGRESS', 'RESOLVED', 'REJECTED'] as const;
+const COMPLAINT_PRIORITIES = ['LOW', 'MEDIUM', 'HIGH', 'URGENT'] as const;
+
+const ALLOWED_TRANSITIONS: Record<string, readonly string[]> = {
+  OPEN: ['IN_PROGRESS'],
+  IN_PROGRESS: ['RESOLVED', 'REJECTED'],
+  RESOLVED: [],
+  REJECTED: [],
+};
+
 export const complaintService = {
   async create(userId: string, dto: CreateInput) {
     if (dto.appointmentId) {
@@ -54,6 +64,15 @@ export const complaintService = {
   },
 
   async listAdmin(filter: { status?: string; priority?: string }, page: number, limit: number) {
+    if (filter.status && !COMPLAINT_STATUSES.includes(filter.status as (typeof COMPLAINT_STATUSES)[number])) {
+      throw Errors.validation([{ path: ['status'], message: 'Invalid complaint status filter' }]);
+    }
+    if (
+      filter.priority &&
+      !COMPLAINT_PRIORITIES.includes(filter.priority as (typeof COMPLAINT_PRIORITIES)[number])
+    ) {
+      throw Errors.validation([{ path: ['priority'], message: 'Invalid complaint priority filter' }]);
+    }
     const where = {
       ...(filter.status ? { status: filter.status as never } : {}),
       ...(filter.priority ? { priority: filter.priority as never } : {}),
@@ -74,6 +93,13 @@ export const complaintService = {
   async update(id: string, dto: UpdateInput) {
     const existing = await prisma.complaint.findUnique({ where: { id } });
     if (!existing) throw Errors.notFound('Complaint');
+    if (
+      dto.status &&
+      dto.status !== existing.status &&
+      !ALLOWED_TRANSITIONS[existing.status].includes(dto.status)
+    ) {
+      throw Errors.invalidTransition();
+    }
     const updated = await prisma.complaint.update({ where: { id }, data: { ...dto } });
 
     // Notify the creator on status changes (guide §28).

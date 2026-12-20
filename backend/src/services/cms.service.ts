@@ -4,6 +4,12 @@ import { cacheGet, cacheSet, cacheDel } from '../utils/cache';
 
 // CMS (guide §34.1): DRAFT -> PUBLISHED -> ARCHIVED. Public reads are cached.
 
+const ALLOWED_TRANSITIONS: Record<string, readonly string[]> = {
+  DRAFT: ['PUBLISHED'],
+  PUBLISHED: ['ARCHIVED'],
+  ARCHIVED: [],
+};
+
 export const cmsService = {
   async getPublished(slug: string) {
     const cached = await cacheGet(`cms:${slug}`);
@@ -27,6 +33,13 @@ export const cmsService = {
   async update(id: string, data: { title?: string; body?: string; status?: string }) {
     const existing = await prisma.cmsContent.findUnique({ where: { id } });
     if (!existing) throw Errors.notFound('CMS content');
+    if (
+      data.status &&
+      data.status !== existing.status &&
+      !(ALLOWED_TRANSITIONS[existing.status] ?? []).includes(data.status)
+    ) {
+      throw Errors.invalidTransition();
+    }
     const row = await prisma.cmsContent.update({
       where: { id },
       data: { ...data, status: data.status as never },
@@ -38,6 +51,7 @@ export const cmsService = {
   async publish(id: string, updatedBy: string) {
     const existing = await prisma.cmsContent.findUnique({ where: { id } });
     if (!existing) throw Errors.notFound('CMS content');
+    if (existing.status === 'ARCHIVED') throw Errors.invalidTransition();
     const row = await prisma.cmsContent.update({
       where: { id },
       data: { status: 'PUBLISHED', updatedBy },

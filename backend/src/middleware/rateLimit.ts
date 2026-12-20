@@ -2,8 +2,9 @@ import rateLimit, { ipKeyGenerator } from 'express-rate-limit';
 import type { RequestHandler } from 'express';
 import { RedisStore } from 'rate-limit-redis';
 import { getRedis } from '../config/redis';
+import { env } from '../config/env';
 
-const isProduction = process.env.NODE_ENV === 'production';
+const isProduction = env.NODE_ENV === 'production';
 
 // Global limits across API replicas need shared state. Tests and local dev
 // without Redis use the in-memory store; production uses Redis. If Redis is
@@ -63,7 +64,18 @@ export const authRateLimiter = createRateLimiter(
   'auth',
 );
 
-export const searchRateLimiter = createRateLimiter(60 * 1000, 120, 'search');
+export const searchRateLimiter = createRateLimiter(
+  60 * 1000,
+  ceiling(120, 2000),
+  'search',
+);
+
+const aiSearchMax = env.AI_SEARCH_RATE_LIMIT_PER_MINUTE;
+export const aiSearchRateLimiter = createRateLimiter(
+  60 * 1000,
+  ceiling(aiSearchMax, Math.max(aiSearchMax * 10, 300)),
+  'ai-search',
+);
 
 // Admin UIs fan out across several read endpoints (dashboard + each section),
 // so a very low cap breaks normal navigation and live search. Production still

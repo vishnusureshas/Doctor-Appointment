@@ -1,4 +1,6 @@
 import { prisma } from '../config/prisma';
+import { Errors } from '../utils/errors';
+import { DOCTOR_PUBLIC_SELECT } from './search.service';
 
 // Admin dashboard (guide §32.1) and role dashboards (guide §47).
 
@@ -43,6 +45,24 @@ function rangeFrom(range: string, from?: string, to?: string) {
 
 export const dashboardService = {
   async getAdminDashboard(range: string, from?: string, to?: string) {
+    if (!['today', 'yesterday', '7d', '30d', 'month', 'custom'].includes(range)) {
+      throw Errors.validation([
+        {
+          path: ['range'],
+          message: 'range must be one of: today, yesterday, 7d, 30d, month, custom',
+        },
+      ]);
+    }
+    if (range === 'custom') {
+      const parsedFrom = from ? new Date(from) : null;
+      const parsedTo = to ? new Date(to) : null;
+      if ((parsedFrom && Number.isNaN(parsedFrom.getTime())) || (parsedTo && Number.isNaN(parsedTo.getTime()))) {
+        throw Errors.validation([{ path: ['from'], message: 'Invalid custom date range' }]);
+      }
+      if (parsedFrom && parsedTo && parsedFrom > parsedTo) {
+        throw Errors.validation([{ path: ['to'], message: 'to must be after from' }]);
+      }
+    }
     const r = rangeFrom(range, from, to);
     const today = startOfTodayUtc();
 
@@ -157,10 +177,19 @@ export const dashboardService = {
     };
   },
 
-  // Patient dashboard (guide §47.2).
+  // Patient dashboard (guide §47.2 / doc §90): upcoming appointment,
+  // recommended doctors, recent medical records, recent prescriptions.
   async getPatientDashboard(patientId: string, userId: string) {
     const today = startOfTodayUtc();
-    const [upcoming, completed, prescriptions, unread] = await Promise.all([
+    const [
+      upcoming,
+      completed,
+      prescriptionCount,
+      unread,
+      recommendedDoctors,
+      recentMedicalRecords,
+      recentPrescriptions,
+    ] = await Promise.all([
       prisma.appointment.findFirst({
         where: { patientId, status: 'CONFIRMED', appointmentDate: { gte: today } },
         orderBy: [{ appointmentDate: 'asc' }, { startTime: 'asc' }],
@@ -169,7 +198,38 @@ export const dashboardService = {
       prisma.appointment.count({ where: { patientId, status: 'COMPLETED' } }),
       prisma.prescription.count({ where: { patientId, isPublished: true } }),
       prisma.notification.count({ where: { userId, readAt: null } }),
+      prisma.doctor.findMany({
+        where: { deletedAt: null, isActive: true, verificationStatus: 'VERIFIED' },
+        orderBy: [{ ratingAvg: 'desc' }, { ratingCount: 'desc' }],
+        take: 4,
+        select: DOCTOR_PUBLIC_SELECT,
+      }),
+      prisma.medicalRecord.findMany({
+        where: { patientId },
+        orderBy: { createdAt: 'desc' },
+        take: 5,
+      }),
+      prisma.prescription.findMany({
+        where: { patientId, isPublished: true },
+        orderBy: { createdAt: 'desc' },
+        take: 5,
+        include: {
+          items: true,
+          doctor: { select: { id: true, fullName: true } },
+        },
+      }),
     ]);
-    return { cards: { upcoming, completed, prescriptions, unread } };
+    return {
+      cards: {
+        upcoming,
+        completed,
+        prescriptions: prescriptionCount,
+        unread,
+      },
+      upcomingAppointment: upcoming,
+      recommendedDoctors,
+      recentMedicalRecords,
+      recentPrescriptions,
+    };
   },
 };

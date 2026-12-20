@@ -12,6 +12,17 @@ import { Errors } from '../utils/errors';
 // Private files (guide §35.2): ownership check -> short-lived signed URL;
 // the download endpoint re-verifies the signature. No permanent public URLs.
 
+async function adminHasPermission(userId: string, role: string, permission: string) {
+  if (role === 'SUPER_ADMIN') return true;
+  if (role !== 'ADMIN') return false;
+  const admin = await prisma.adminUser.findUnique({
+    where: { userId },
+    include: { role: { include: { permissions: { include: { permission: true } } } } },
+  });
+  if (!admin || !admin.isActive) return false;
+  return admin.role.permissions.some((rp) => rp.permission.code === permission);
+}
+
 async function assertFileAccess(
   userId: string,
   role: string,
@@ -28,12 +39,15 @@ async function assertFileAccess(
     });
   };
 
-  // Doctor verification documents (§17): owner doctor or admins only.
+  // Doctor verification documents (§17): owner doctor or permitted admins only.
   if (fileKey.startsWith('doctors/')) {
     const doctorId = fileKey.split('/')[1];
     const doctor = await prisma.doctor.findUnique({ where: { id: doctorId } });
     if (doctor?.userId === userId) return true;
     if (role === 'ADMIN' || role === 'SUPER_ADMIN') {
+      if (!(await adminHasPermission(userId, role, 'doctors.read'))) return false;
+      const document = await prisma.doctorDocument.findFirst({ where: { fileKey } });
+      if (!document) return false;
       await auditAdminAccess('doctor_document');
       return true;
     }
@@ -42,6 +56,9 @@ async function assertFileAccess(
   // Patient medical records (§26).
   if (fileKey.startsWith('records/')) {
     if (role === 'ADMIN' || role === 'SUPER_ADMIN') {
+      if (!(await adminHasPermission(userId, role, 'medical_records.read'))) return false;
+      const record = await prisma.medicalRecord.findFirst({ where: { fileKey } });
+      if (!record) return false;
       await auditAdminAccess('medical_record');
       return true;
     }

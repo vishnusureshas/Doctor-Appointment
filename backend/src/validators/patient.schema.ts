@@ -1,8 +1,13 @@
 import { z } from 'zod';
+import { DATE_ONLY_PATTERN, isValidDateOnly } from '../utils/date';
 
 export const updatePatientSchema = z.object({
   fullName: z.string().min(2).max(120).optional(),
-  dateOfBirth: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Expected YYYY-MM-DD').optional(),
+  dateOfBirth: z
+    .string()
+    .regex(DATE_ONLY_PATTERN, 'Expected YYYY-MM-DD')
+    .refine(isValidDateOnly, 'Expected a valid YYYY-MM-DD date')
+    .optional(),
   gender: z.enum(['MALE', 'FEMALE', 'OTHER', 'UNDISCLOSED']).optional(),
   profilePhoto: z.string().url().max(2048).optional(),
   address: z.string().max(255).optional(),

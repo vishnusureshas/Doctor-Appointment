@@ -60,12 +60,17 @@ export const scheduleService = {
   },
 
   async updateAvailability(doctorId: string, id: string, input: UpdateAvailabilityInput) {
-    await this.assertOwnAvailability(doctorId, id);
-    if (input.startTime || input.endTime || input.dayOfWeek) {
-      const current = await prisma.doctorAvailability.findUnique({ where: { id } });
-      const day = input.dayOfWeek ?? current!.dayOfWeek;
-      const start = input.startTime ?? current!.startTime;
-      const end = input.endTime ?? current!.endTime;
+    const current = await this.assertOwnAvailability(doctorId, id);
+    const touchesWindow = Boolean(input.startTime || input.endTime || input.dayOfWeek);
+    if (touchesWindow || input.isActive === true) {
+      const day = input.dayOfWeek ?? current.dayOfWeek;
+      const start = input.startTime ?? current.startTime;
+      const end = input.endTime ?? current.endTime;
+      if (start >= end) {
+        throw Errors.validation([
+          { path: ['endTime'], message: 'startTime must be before endTime' },
+        ]);
+      }
       const sameDay = await prisma.doctorAvailability.findMany({
         where: { doctorId, dayOfWeek: day, isActive: true, id: { not: id } },
       });

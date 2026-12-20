@@ -1,7 +1,7 @@
 import { prisma } from '../config/prisma';
 import { env } from '../config/env';
 import { logger } from '../config/logger';
-import { Errors } from '../utils/errors';
+import { AppError, Errors } from '../utils/errors';
 import { signatureMatches, devSign, verifyWebhookSignature } from '../utils/gatewaySignature';
 import {
   createRazorpayOrder,
@@ -144,9 +144,13 @@ export const paymentService = {
             signature: input.signature,
           });
     if (!valid) {
-      // Record the failure and notify before rejecting (§31.1).
-      await prisma.payment.update({ where: { id: payment.id }, data: { status: 'FAILED' } });
-      await notifyPaymentFailed(payment.patientId, payment.orderId);
+      // Record the failure and notify before rejecting (§31.1). Guard the
+      // transition so a concurrent success/refund is never downgraded.
+      const failed = await prisma.payment.updateMany({
+        where: { id: payment.id, status: { in: ['CREATED', 'PENDING'] } },
+        data: { status: 'FAILED' },
+      });
+      if (failed.count > 0) await notifyPaymentFailed(payment.patientId, payment.orderId);
       throw Errors.paymentFailed();
     }
 
@@ -201,18 +205,48 @@ export const paymentService = {
         if (!event.orderId) {
           throw Errors.validation([{ path: ['order_id'], message: 'Missing order id' }]);
         }
-        await appointmentService.confirmAppointment(
-          event.orderId,
-          event.transactionId || event.eventId,
-          body,
-        );
-      } else if (event.failed) {
-        await prisma.payment.updateMany({
+        try {
+          await appointmentService.confirmAppointment(
+            event.orderId,
+            event.transactionId || event.eventId,
+            body,
+          );
+        } catch (e) {
+          if (e instanceof AppError) {
+            // If the captured payment is already being refunded (slot race,
+            // expired hold, coupon failure), the event is handled — returning
+            // 200 stops the gateway from retrying a permanently unfulfillable
+            // payment.
+            const payment = await prisma.payment.findFirst({
+              where: { OR: [{ orderId: event.orderId }, { gatewayOrderId: event.orderId }] },
+              select: { status: true },
+            });
+            if (
+              payment &&
+              ['REFUND_PENDING', 'REFUNDED', 'PARTIALLY_REFUNDED'].includes(payment.status)
+            ) {
+              return { deduplicated: false as const };
+            }
+          }
+          throw e;
+        }
+      } else if (event.failed && event.orderId) {
+        // Never downgrade a captured/refunded payment, and only notify when
+        // this event actually transitions the payment to FAILED.
+        const failed = await prisma.payment.updateMany({
           where: {
             OR: [{ orderId: event.orderId }, { gatewayOrderId: event.orderId }],
+            status: { in: ['CREATED', 'PENDING'] },
           },
           data: { status: 'FAILED' },
         });
+        if (failed.count > 0) {
+          const payment = await prisma.payment.findFirst({
+            where: { OR: [{ orderId: event.orderId }, { gatewayOrderId: event.orderId }] },
+            select: { patientId: true, orderId: true },
+          });
+          if (payment) await notifyPaymentFailed(payment.patientId, payment.orderId);
+        }
       }
     } catch (e) {
       // Allow the gateway to retry this event: remove the dedupe marker.
@@ -222,12 +256,6 @@ export const paymentService = {
       throw e;
     }
 
-    if (event.failed && event.orderId) {
-      const failed = await prisma.payment.findFirst({
-        where: { OR: [{ orderId: event.orderId }, { gatewayOrderId: event.orderId }] },
-      });
-      if (failed) await notifyPaymentFailed(failed.patientId, failed.orderId);
-    }
     return { deduplicated: false as const };
   },
 
@@ -241,5 +269,112 @@ export const paymentService = {
     if (actor.role === 'DOCTOR' && payment.doctorId !== actor.profileId) throw Errors.forbidden();
     // ADMIN/SUPER_ADMIN pass (permission gate applies on admin routes).
     return payment;
+  },
+
+  async listForActor(
+    actor: { userId: string; role: string; profileId?: string },
+    page = 1,
+    limit = 20,
+  ) {
+    const scope =
+      actor.role === 'PATIENT'
+        ? { patientId: actor.profileId ?? '' }
+        : actor.role === 'DOCTOR'
+          ? { doctorId: actor.profileId ?? '' }
+          : null;
+    if (!scope) throw Errors.forbidden();
+    const [data, total] = await prisma.$transaction([
+      prisma.payment.findMany({
+        where: scope,
+        orderBy: { createdAt: 'desc' },
+        skip: (page - 1) * limit,
+        take: limit,
+        select: {
+          id: true,
+          orderId: true,
+          transactionId: true,
+          gateway: true,
+          amount: true,
+          currency: true,
+          status: true,
+          paidAt: true,
+          createdAt: true,
+          appointmentId: true,
+          appointment: {
+            select: {
+              id: true,
+              status: true,
+              appointmentDate: true,
+              startTime: true,
+              consultationType: true,
+            },
+          },
+          doctor: { select: { id: true, fullName: true } },
+        },
+      }),
+      prisma.payment.count({ where: scope }),
+    ]);
+    return { data, total };
+  },
+
+  // Structured receipt for a successful (or refunded) owned payment.
+  async getReceiptForActor(
+    paymentId: string,
+    actor: { userId: string; role: string; profileId?: string },
+  ) {
+    const payment = await prisma.payment.findUnique({
+      where: { id: paymentId },
+      select: {
+        id: true,
+        orderId: true,
+        transactionId: true,
+        gateway: true,
+        amount: true,
+        currency: true,
+        status: true,
+        paidAt: true,
+        createdAt: true,
+        appointmentId: true,
+        patientId: true,
+        doctorId: true,
+        patient: { select: { fullName: true } },
+        doctor: { select: { fullName: true, clinicName: true } },
+        appointment: {
+          select: {
+            id: true,
+            status: true,
+            appointmentDate: true,
+            startTime: true,
+            endTime: true,
+            timezone: true,
+            consultationType: true,
+            fee: true,
+            discountAmount: true,
+            payableAmount: true,
+          },
+        },
+      },
+    });
+    if (!payment) throw Errors.notFound('Payment');
+    if (actor.role === 'PATIENT' && payment.patientId !== actor.profileId) throw Errors.forbidden();
+    if (actor.role === 'DOCTOR' && payment.doctorId !== actor.profileId) throw Errors.forbidden();
+
+    return {
+      receiptNumber: `RCPT-${payment.id}`,
+      paymentId: payment.id,
+      orderId: payment.orderId,
+      transactionId: payment.transactionId,
+      gateway: payment.gateway,
+      status: payment.status,
+      amount: payment.amount,
+      currency: payment.currency,
+      issuedAt: payment.paidAt ?? payment.createdAt,
+      paidAt: payment.paidAt,
+      patient: { fullName: payment.patient.fullName },
+      doctor: payment.doctor
+        ? { fullName: payment.doctor.fullName, clinicName: payment.doctor.clinicName }
+        : null,
+      appointment: payment.appointment,
+    };
   },
 };

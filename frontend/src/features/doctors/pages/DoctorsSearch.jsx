@@ -1,11 +1,15 @@
 import { useSearchParams } from 'react-router-dom';
+import Badge from '../../../components/Badge';
 import Button from '../../../components/Button';
 import EmptyState from '../../../components/EmptyState';
 import ErrorState from '../../../components/ErrorState';
 import Pagination from '../../../components/Pagination';
 import DoctorCard from '../components/DoctorCard';
 import DoctorFilters from '../components/DoctorFilters';
-import { useSearchDoctorsQuery } from '../../../api/doctorsApi';
+import {
+  useSearchDoctorsQuery,
+  useSemanticSearchDoctorsQuery,
+} from '../../../api/doctorsApi';
 import { useListClinicsQuery } from '../../../api/clinicsApi';
 import { useGetSpecializationsQuery } from '../../../api/specializationsApi';
 import { unwrap, unwrapList } from '../../../utils/envelope';
@@ -60,12 +64,20 @@ export default function DoctorsSearch() {
   const [searchParams, setSearchParams] = useSearchParams();
   const query = buildQuery(searchParams);
   const filters = initialFilters(searchParams);
+  const { search: searchTerm, ...semanticFilters } = query;
+  const useSemantic = Boolean(searchTerm && searchTerm.trim().length >= 3);
+  const semanticParams = { ...semanticFilters, q: searchTerm };
 
-  const { data, isLoading, isFetching, error, refetch } = useSearchDoctorsQuery(query);
+  const keywordQuery = useSearchDoctorsQuery(query, { skip: useSemantic });
+  const semanticQuery = useSemanticSearchDoctorsQuery(semanticParams, { skip: !useSemantic });
+  const { data, isLoading, isFetching, error, refetch } = useSemantic
+    ? semanticQuery
+    : keywordQuery;
   const { data: specializationsResponse } = useGetSpecializationsQuery();
   const { data: clinicsResponse } = useListClinicsQuery();
 
   const { items, pagination } = unwrapList(data);
+  const meta = data?.meta;
   const specializations = unwrap(specializationsResponse) ?? [];
   const clinics = unwrap(clinicsResponse) ?? [];
 
@@ -103,6 +115,12 @@ export default function DoctorsSearch() {
         <p className="mt-1 text-sm text-slate-500">
           {isLoading ? 'Searching…' : `${pagination.total} doctor${pagination.total === 1 ? '' : 's'} available`}
         </p>
+        {meta?.semantic || meta?.fallback ? (
+          <div className="mt-2 flex flex-wrap items-center gap-2">
+            {meta.semantic ? <Badge tone="blue">Smart results</Badge> : null}
+            {meta.fallback ? <Badge tone="amber">Showing keyword results</Badge> : null}
+          </div>
+        ) : null}
       </div>
 
       <div className="grid gap-6 lg:grid-cols-[280px_1fr]">

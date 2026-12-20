@@ -95,6 +95,15 @@ export const reviewService = {
     id: string,
     dto: { rating?: number; comment?: string },
   ) {
+    if (
+      dto.rating !== undefined &&
+      (!Number.isInteger(dto.rating) || dto.rating < 1 || dto.rating > 5)
+    ) {
+      throw Errors.validation([{ path: ['rating'], message: 'Rating must be between 1 and 5' }]);
+    }
+    if (dto.comment !== undefined && dto.comment.length > 1000) {
+      throw Errors.validation([{ path: ['comment'], message: 'Comment is too long' }]);
+    }
     const review = await prisma.review.findUnique({ where: { id } });
     if (!review || review.patientId !== patientId) throw Errors.notFound('Review');
     if (review.status !== 'VISIBLE') {

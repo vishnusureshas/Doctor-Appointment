@@ -14,6 +14,8 @@ export class AppError extends Error {
 export const Errors = {
   invalidCredentials: () => new AppError(401, 'INVALID_CREDENTIALS', 'Invalid email or password'),
   accountSuspended: () => new AppError(403, 'ACCOUNT_SUSPENDED', 'Account is suspended'),
+  accountNotVerified: () =>
+    new AppError(403, 'ACCOUNT_NOT_VERIFIED', 'Please verify your email address before logging in'),
   accountInactive: () => new AppError(403, 'ACCOUNT_INACTIVE', 'Account is inactive'),
   forbidden: () => new AppError(403, 'FORBIDDEN', 'You do not have permission'),
   notFound: (what: string) => new AppError(404, 'NOT_FOUND', `${what} not found`),

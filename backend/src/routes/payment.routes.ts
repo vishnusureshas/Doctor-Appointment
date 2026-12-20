@@ -38,6 +38,12 @@ paymentRoutes.post(
   validate(verifyPaymentSchema),
   paymentController.verify,
 );
+paymentRoutes.get('/', requireRole('PATIENT', 'DOCTOR'), paymentController.listMine);
+paymentRoutes.get(
+  '/:id/receipt',
+  requireRole('PATIENT', 'DOCTOR'),
+  paymentController.receipt,
+);
 paymentRoutes.get('/:id', requireRole('PATIENT', 'DOCTOR'), paymentController.getOne);
 
 // §49 convenience alias of POST /admin/payments/:id/refund — same handler,

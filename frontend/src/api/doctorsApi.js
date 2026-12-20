@@ -9,6 +9,23 @@ export const doctorsApi = api.injectEndpoints({
         ...(result?.data ?? []).map((doctor) => ({ type: 'Doctor', id: doctor.id })),
       ],
     }),
+    semanticSearchDoctors: b.query({
+      query: (params = {}) => ({ url: '/doctors/search/semantic', params }),
+      providesTags: (result) => [
+        'DoctorList',
+        ...(result?.data ?? []).map((doctor) => ({ type: 'Doctor', id: doctor.id })),
+      ],
+    }),
+    getSimilarDoctors: b.query({
+      query: ({ doctorId, limit = 4 }) => ({
+        url: `/doctors/${doctorId}/similar`,
+        params: { limit },
+      }),
+      providesTags: (result) => [
+        'DoctorList',
+        ...(result?.data ?? []).map((doctor) => ({ type: 'Doctor', id: doctor.id })),
+      ],
+    }),
     getDoctor: b.query({
       query: (id) => `/doctors/${id}`,
       providesTags: (_result, _error, id) => [{ type: 'Doctor', id }],
@@ -34,6 +51,8 @@ export const doctorsApi = api.injectEndpoints({
 
 export const {
   useSearchDoctorsQuery,
+  useSemanticSearchDoctorsQuery,
+  useGetSimilarDoctorsQuery,
   useGetDoctorQuery,
   useGetAvailabilityQuery,
   useGetDoctorReviewsQuery,

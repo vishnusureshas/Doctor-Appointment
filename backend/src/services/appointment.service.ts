@@ -46,18 +46,20 @@ async function lockDoctorDate(tx: Prisma.TransactionClient, doctorId: string, da
   );
 }
 
-// A payment can be captured by the gateway and then lose the appointment
-// insert race (slot taken by another booking). The DB transaction rolls back,
-// leaving the money captured with no appointment — refund it automatically.
-async function refundSlotConflict(orderId: string) {
+// A payment can be captured by the gateway and then fail to produce an
+// appointment (slot taken by another booking, hold expired, or coupon failed
+// at confirmation). The DB transaction rolls back, leaving the money captured
+// with no appointment — refund it automatically. Returns true when the refund
+// exists (or no money was captured), false when the refund attempt failed.
+async function refundUnfulfilledPayment(orderId: string, reason: string): Promise<boolean> {
   try {
     const payment = await prisma.payment.findFirst({
       where: { OR: [{ orderId }, { gatewayOrderId: orderId }] },
     });
-    if (!payment || payment.amount <= 0) return;
+    if (!payment || payment.amount <= 0) return true;
     // A true concurrent winner marks the payment SUCCESS; never refund that.
     if (['SUCCESS', 'REFUND_PENDING', 'REFUNDED', 'PARTIALLY_REFUNDED'].includes(payment.status)) {
-      return;
+      return true;
     }
 
     const refund = await prisma.$transaction((tx) =>
@@ -66,7 +68,7 @@ async function refundSlotConflict(orderId: string) {
         payment.id,
         null,
         payment.amount,
-        'Slot was taken by another booking',
+        reason,
         payment.currency,
       ),
     );
@@ -80,18 +82,21 @@ async function refundSlotConflict(orderId: string) {
       void notify(
         patient.userId,
         'PAYMENT_REFUND_INITIATED',
-        'Slot no longer available',
-        'The slot you paid for was taken by another booking. Your payment is being refunded automatically.',
+        'Appointment could not be confirmed',
+        'Your payment was received but the appointment could not be confirmed. Your payment is being refunded automatically.',
         { orderId, refundId: refund.id },
-      ).catch((e: unknown) => logger.warn(`conflict refund notify failed: ${(e as Error).message}`));
+      ).catch((e: unknown) => logger.warn(`auto-refund notify failed: ${(e as Error).message}`));
     }
-    logger.warn(`payment ${payment.id} lost the slot race; refund ${refund.id} queued`);
+    logger.warn(`payment ${payment.id} unfulfilled (${reason}); refund ${refund.id} queued`);
+    return true;
   } catch (e: unknown) {
-    logger.error(`auto-refund of conflicted payment ${orderId} failed: ${(e as Error).message}`);
+    logger.error(`auto-refund of unfulfilled payment ${orderId} failed: ${(e as Error).message}`);
+    return false;
   }
 }
 
 async function scheduleReminders(appointmentId: string, userId: string, instant: Date) {
+  if (env.NODE_ENV === 'test') return;
   const { reminderQueue } = await import('../jobs/queues');
   for (const offsetMinutes of [24 * 60, 60, 15]) {
     const delay = instant.getTime() - offsetMinutes * 60 * 1000 - Date.now();
@@ -274,8 +279,9 @@ export const appointmentService = {
         const holdId = payment.orderId.replace('ord_', '');
         const hold = await tx.appointmentHold.findUnique({ where: { id: holdId } });
         if (!hold || hold.status !== 'ACTIVE' || hold.holdExpiresAt < new Date()) {
-          await tx.payment.update({ where: { id: payment.id }, data: { status: 'FAILED' } });
-          throw Errors.slotUnavailable();
+          // Leave the payment status untouched so the post-rollback handler can
+          // refund the captured money (the slot can no longer be confirmed).
+          throw new AppError(409, 'HOLD_EXPIRED', 'Selected slot is no longer available');
         }
 
         // Insert appointment — the partial unique index (§10.2) is the final
@@ -389,10 +395,19 @@ export const appointmentService = {
       return appointment.id;
     } catch (e: unknown) {
       // PostgreSQL unique violation => slot taken by a concurrent request.
-      const err = e as { code?: string };
+      const err = e as { code?: string; name?: string };
       if (err?.code === 'P2002' || err?.code === '23505') {
-        await refundSlotConflict(orderId);
+        await refundUnfulfilledPayment(orderId, 'Slot was taken by another booking');
         throw Errors.slotUnavailable();
+      }
+      if (e instanceof AppError && err.code === 'HOLD_EXPIRED') {
+        await refundUnfulfilledPayment(orderId, 'Appointment hold expired before confirmation');
+        throw Errors.slotUnavailable();
+      }
+      // Coupon validation can fail at confirmation (expired/exhausted/limits
+      // raced since checkout). The payment was captured, so refund it.
+      if (e instanceof AppError && err.code?.startsWith('COUPON_')) {
+        await refundUnfulfilledPayment(orderId, 'Coupon could not be redeemed');
       }
       throw e;
     }
@@ -465,26 +480,19 @@ export const appointmentService = {
     });
     if (!appt) throw Errors.notFound('Appointment');
 
-    const toStatus =
-      actor.role === 'DOCTOR'
+    const isPatient = actor.role === 'PATIENT';
+    const toStatus = isPatient
+      ? 'CANCELLED_BY_PATIENT'
+      : actor.role === 'DOCTOR'
         ? 'CANCELLED_BY_DOCTOR'
-        : actor.role === 'ADMIN'
-          ? 'CANCELLED_BY_ADMIN'
-          : 'CANCELLED_BY_PATIENT';
+        : 'CANCELLED_BY_ADMIN';
     assertTransition(appt.status, toStatus);
 
     const hoursToAppt = (apptInstant(appt).getTime() - Date.now()) / 36e5;
-    if (actor.role === 'PATIENT' && hoursToAppt < 0) {
+    // Patients may cancel any time before the appointment starts (doc §27:
+    // under 12h is allowed, just with 0% refund).
+    if (isPatient && hoursToAppt < 0) {
       throw new AppError(409, 'CANCELLATION_NOT_ALLOWED', 'Appointment already started');
-    }
-
-    const cancelWindowHrs = await getSetting<number>('cancellation_window_hours', 12);
-    if (actor.role === 'PATIENT' && hoursToAppt < cancelWindowHrs) {
-      throw new AppError(
-        409,
-        'CANCELLATION_NOT_ALLOWED',
-        `Cancellations are only allowed up to ${cancelWindowHrs} hours before the appointment`,
-      );
     }
 
     const { updated, refund } = await prisma.$transaction(async (tx) => {
@@ -504,7 +512,11 @@ export const appointmentService = {
           hours24: 100,
           hours12: 50,
         });
-        const refundAmount = calculateRefundSafe(policy, appt.payment.amount, hoursToAppt);
+        // Doctor/admin cancellations always refund in full (doc §28); patient
+        // cancellations follow the time-tiered policy (doc §27).
+        const refundAmount = isPatient
+          ? calculateRefundSafe(policy, appt.payment.amount, hoursToAppt)
+          : appt.payment.amount;
         if (refundAmount > 0) {
           created = await refundService.createRefund(
             tx,
@@ -760,17 +772,23 @@ interface RescheduleSubject {
   patientId: string;
   doctorId: string;
   clinicId: string | null;
+  appointmentDate: Date;
+  startTime: string;
   timezone: string;
   consultationType: ConsultationType;
   fee: number;
   payableAmount: number;
   currency: string;
   couponId: string | null;
+  reason: string | null;
 }
 
 async function performReschedule(appt: RescheduleSubject, newDate: string, newStart: string) {
+  if (apptInstant(appt) <= new Date()) {
+    throw new AppError(409, 'RESCHEDULE_NOT_ALLOWED', 'Past appointments cannot be rescheduled');
+  }
   try {
-    return await prisma.$transaction(async (tx) => {
+    const created = await prisma.$transaction(async (tx) => {
       await lockDoctorDate(tx, appt.doctorId, newDate);
 
       const slots = await availabilityService.getBookableSlots(
@@ -806,6 +824,7 @@ async function performReschedule(appt: RescheduleSubject, newDate: string, newSt
           payableAmount: appt.payableAmount,
           currency: appt.currency,
           couponId: appt.couponId,
+          reason: appt.reason,
           rescheduledFromId: appt.id,
         },
       });
@@ -815,8 +834,30 @@ async function performReschedule(appt: RescheduleSubject, newDate: string, newSt
         where: { id: appt.id },
         data: { status: 'RESCHEDULED' },
       });
+      // 3. Move the payment/earning/redemption links to the new appointment so
+      //    later cancellation/refund lookups find them on the active booking.
+      await tx.payment.updateMany({
+        where: { appointmentId: appt.id },
+        data: { appointmentId: row.id },
+      });
+      await tx.doctorEarning.updateMany({
+        where: { appointmentId: appt.id },
+        data: { appointmentId: row.id },
+      });
+      await tx.couponRedemption.updateMany({
+        where: { appointmentId: appt.id },
+        data: { appointmentId: row.id },
+      });
       return row;
     });
+
+    const patientUser = await patientUserId(appt.patientId);
+    if (patientUser) {
+      scheduleReminders(created.id, patientUser, apptInstant(created)).catch((e: unknown) =>
+        logger.warn(`reschedule reminder enqueue failed: ${(e as Error).message}`),
+      );
+    }
+    return created;
   } catch (e: unknown) {
     const err = e as { code?: string };
     if (err?.code === 'P2002' || err?.code === '23505') throw Errors.slotUnavailable();

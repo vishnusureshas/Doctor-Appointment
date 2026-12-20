@@ -5,6 +5,7 @@ import { adminRateLimiter } from '../middleware/rateLimit';
 import { validate } from '../middleware/validate';
 import { specializationController } from '../controllers/specialization.controller';
 import { adminDoctorController } from '../controllers/adminDoctor.controller';
+import { aiAdminController } from '../controllers/aiAdmin.controller';
 import { adminClinicController } from '../controllers/clinic.controller';
 import {
   adminDashboardController,
@@ -163,6 +164,9 @@ adminRoutes.post(
   requirePermission('doctors.suspend'),
   adminDoctorController.suspend,
 );
+
+// ---------- AI INDEX (public doctor profiles only) ----------
+adminRoutes.post('/ai/reindex', requirePermission('settings.write'), aiAdminController.reindex);
 
 // ---------- APPOINTMENTS (§32.2) ----------
 adminRoutes.get('/appointments', requirePermission('appointments.read'), adminAppointmentController.list);

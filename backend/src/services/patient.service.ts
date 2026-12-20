@@ -1,5 +1,6 @@
 import { prisma } from '../config/prisma';
 import { Errors } from '../utils/errors';
+import { isValidDateOnly } from '../utils/date';
 import type { z } from 'zod';
 import type { updatePatientSchema } from '../validators/patient.schema';
 
@@ -17,12 +18,12 @@ export const patientService = {
     if (!dateOfBirth) {
       return prisma.patient.update({ where: { id: patientId }, data: rest });
     }
-    const parsed = new Date(`${dateOfBirth}T00:00:00.000Z`);
-    if (Number.isNaN(parsed.getTime())) {
+    if (!isValidDateOnly(dateOfBirth)) {
       throw Errors.validation([
         { path: ['dateOfBirth'], message: 'Expected a valid YYYY-MM-DD date' },
       ]);
     }
+    const parsed = new Date(`${dateOfBirth}T00:00:00.000Z`);
     return prisma.patient.update({
       where: { id: patientId },
       data: { ...rest, dateOfBirth: parsed },

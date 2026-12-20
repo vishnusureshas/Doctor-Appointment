@@ -21,7 +21,8 @@
     "prisma:studio": "prisma studio",
     "prisma:reset": "prisma migrate reset --force",
     "db:seed": "ts-node prisma/seed.ts",
-    "db:seed:rbac": "ts-node prisma/seed-rbac.ts"
+    "db:seed:rbac": "ts-node prisma/seed-rbac.ts",
+    "ai:index": "ts-node src/scripts/aiIndex.ts"
   },
   "prisma": {
     "seed": "ts-node prisma/seed.ts"

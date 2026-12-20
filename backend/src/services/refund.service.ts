@@ -1,4 +1,5 @@
 import { prisma } from '../config/prisma';
+import { env } from '../config/env';
 import { logger } from '../config/logger';
 import { AppError, Errors } from '../utils/errors';
 import { audit } from '../utils/audit';
@@ -54,6 +55,7 @@ export const refundService = {
   // Fire-and-forget (§50.3): never block the caller on Redis/BullMQ. The
   // worker (jobs/processors.ts) settles the refund with the gateway.
   enqueue(refundId: string) {
+    if (env.NODE_ENV === 'test') return;
     void import('../jobs/queues')
       .then(({ refundQueue }) =>
         refundQueue.add(
@@ -143,7 +145,22 @@ export const refundService = {
     });
     const cancelledAt = appointment.cancelledAt ?? new Date();
     const hoursToAppt = (apptInstant(appointment).getTime() - cancelledAt.getTime()) / 36e5;
-    const amount = calculateRefund(policy, payment.amount, hoursToAppt);
+    // Doctor/admin cancellations are always refunded in full (doc §28).
+    const cancelledByRole = appointment.cancelledBy
+      ? (
+          await prisma.user.findUnique({
+            where: { id: appointment.cancelledBy },
+            select: { role: true },
+          })
+        )?.role
+      : null;
+    const fullRefund =
+      cancelledByRole === 'DOCTOR' ||
+      cancelledByRole === 'ADMIN' ||
+      cancelledByRole === 'SUPER_ADMIN';
+    const amount = fullRefund
+      ? payment.amount
+      : calculateRefund(policy, payment.amount, hoursToAppt);
     if (amount <= 0) {
       throw new AppError(
         409,

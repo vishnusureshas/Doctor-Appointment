@@ -1,6 +1,7 @@
 import type { RequestHandler } from 'express';
 import { paymentService } from '../services/payment.service';
-import { ok } from '../utils/response';
+import { ok, paginate } from '../utils/response';
+import { parsePagination } from '../utils/query';
 import { requireAuth, requireProfileId } from '../utils/request';
 
 export const paymentController = {
@@ -45,9 +46,20 @@ export const paymentController = {
       const signature = String(
         req.headers['x-razorpay-signature'] ?? req.headers['x-gateway-signature'] ?? '',
       );
-      const eventId = String(req.headers['x-razorpay-event-id'] ?? '');
+      const eventIdHeader = req.headers['x-razorpay-event-id'];
+      const eventId = eventIdHeader ? String(eventIdHeader) : undefined;
       const result = await paymentService.handleWebhook(raw, parsed, signature, eventId);
       res.status(200).json({ success: true, ...result });
+    } catch (e) {
+      next(e);
+    }
+  }) as RequestHandler,
+
+  listMine: (async (req, res, next) => {
+    try {
+      const { page, limit } = parsePagination(req.query);
+      const { data, total } = await paymentService.listForActor(requireAuth(req), page, limit);
+      paginate(res, data, total, page, limit, 'Payments');
     } catch (e) {
       next(e);
     }
@@ -56,6 +68,14 @@ export const paymentController = {
   getOne: (async (req, res, next) => {
     try {
       ok(res, 'Payment', await paymentService.getForActor(req.params.id, requireAuth(req)));
+    } catch (e) {
+      next(e);
+    }
+  }) as RequestHandler,
+
+  receipt: (async (req, res, next) => {
+    try {
+      ok(res, 'Payment receipt', await paymentService.getReceiptForActor(req.params.id, requireAuth(req)));
     } catch (e) {
       next(e);
     }

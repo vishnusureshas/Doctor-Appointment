@@ -1,6 +1,7 @@
 import { prisma } from '../config/prisma';
 import { AppError, Errors } from '../utils/errors';
 import { availabilityService } from '../services/availability.service';
+import { isValidDateOnly } from './date';
 
 // Booking slot validation checklist (guide §20.1b / doc §17).
 
@@ -16,7 +17,9 @@ export async function validateBookingSlot(dto: {
   if (!doctor || doctor.deletedAt) throw Errors.notFound('Doctor'); // 1
   if (doctor.verificationStatus !== 'VERIFIED') throw Errors.doctorNotVerified(); // 2
   if (!doctor.isActive) throw Errors.forbidden(); // 3
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(dto.appointmentDate)) throw Errors.validation([]); // 4
+  if (!isValidDateOnly(dto.appointmentDate)) {
+    throw Errors.validation([{ path: ['appointmentDate'], message: 'Expected a valid YYYY-MM-DD date' }]);
+  } // 4
   const dayStart = new Date(`${dto.appointmentDate}T00:00:00Z`);
   const todayUtc = new Date();
   todayUtc.setUTCHours(0, 0, 0, 0);
@@ -28,7 +31,7 @@ export async function validateBookingSlot(dto: {
   } // 11
 
   const patient = await prisma.user.findUnique({ where: { id: dto.patientUserId } });
-  if (!patient || patient.status === 'SUSPENDED' || patient.status === 'DELETED') {
+  if (!patient || patient.status !== 'ACTIVE') {
     throw Errors.forbidden();
   } // 12
 

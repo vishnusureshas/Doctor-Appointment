@@ -28,6 +28,12 @@ export const NOTIFICATION_EVENTS = [
 
 type Channel = 'IN_APP' | 'EMAIL' | 'PUSH' | 'SMS';
 
+export interface NotifyOptions {
+  // Delivered only to the external EMAIL job payload. Secrets such as raw
+  // verification/reset tokens must never be persisted in notification.data.
+  emailData?: Record<string, unknown>;
+}
+
 export async function notify(
   userId: string,
   type: string,
@@ -35,6 +41,7 @@ export async function notify(
   message: string,
   data?: object,
   channels: Channel[] = ['IN_APP'],
+  options: NotifyOptions = {},
 ) {
   const notification = await prisma.notification.create({
     data: { userId, type, title, message, data: data as never },
@@ -45,7 +52,7 @@ export async function notify(
 
   // Enqueue external channel deliveries lazily so the API works even when
   // jobs are disabled (dev) — the queue add is fire-and-forget.
-  if (channels.some((c) => c !== 'IN_APP')) {
+  if (env.NODE_ENV !== 'test' && channels.some((c) => c !== 'IN_APP')) {
     void import('../jobs/queues')
       .then(({ notificationQueue }) =>
         Promise.all(
@@ -54,7 +61,13 @@ export async function notify(
             .map((channel) =>
               notificationQueue.add(
                 'deliver',
-                { notificationId: notification.id, channel },
+                {
+                  notificationId: notification.id,
+                  channel,
+                  ...(channel === 'EMAIL' && options.emailData
+                    ? { deliveryData: options.emailData }
+                    : {}),
+                },
                 { attempts: 3, backoff: { type: 'exponential', delay: 5000 } },
               ),
             ),

@@ -6,11 +6,12 @@ import EmptyState from '../../../components/EmptyState';
 import ErrorState from '../../../components/ErrorState';
 import Rating from '../../../components/Rating';
 import DoctorAvatar from '../components/DoctorAvatar';
+import DoctorCard from '../components/DoctorCard';
 import AvailabilityTab from '../components/AvailabilityTab';
 import ReviewsTab from '../components/ReviewsTab';
-import { useGetDoctorQuery } from '../../../api/doctorsApi';
+import { useGetDoctorQuery, useGetSimilarDoctorsQuery } from '../../../api/doctorsApi';
 import { useGetPublicSettingsQuery } from '../../../api/settingsApi';
-import { unwrap } from '../../../utils/envelope';
+import { unwrap, unwrapList } from '../../../utils/envelope';
 import { formatMoney } from '../../../utils/format';
 import { consultationLabel } from '../../../utils/labels';
 
@@ -161,10 +162,12 @@ export default function DoctorDetail() {
   const { id } = useParams();
   const { data, isLoading, error, refetch } = useGetDoctorQuery(id);
   const { data: settingsResponse } = useGetPublicSettingsQuery();
+  const { data: similarResponse } = useGetSimilarDoctorsQuery({ doctorId: id, limit: 4 });
   const [tab, setTab] = useState('about');
 
   const doctor = unwrap(data);
   const settings = unwrap(settingsResponse);
+  const { items: similarDoctors } = unwrapList(similarResponse);
 
   if (isLoading) {
     return (
@@ -291,6 +294,25 @@ export default function DoctorDetail() {
           {tab === 'reviews' ? <ReviewsTab doctor={doctor} /> : null}
         </div>
       </div>
+
+      {similarDoctors.length ? (
+        <section className="mt-8" aria-labelledby="similar-doctors-title">
+          <h2
+            id="similar-doctors-title"
+            className="text-lg font-semibold text-slate-900"
+          >
+            Similar doctors
+          </h2>
+          <p className="mt-1 text-sm text-slate-500">
+            Public profile matches based on specialty, experience, and location.
+          </p>
+          <div className="mt-4 grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+            {similarDoctors.map((similar) => (
+              <DoctorCard key={similar.id} doctor={similar} />
+            ))}
+          </div>
+        </section>
+      ) : null}
     </div>
   );
 }

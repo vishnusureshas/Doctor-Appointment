@@ -20,11 +20,45 @@ import { ok, paginate } from '../utils/response';
 import { parsePagination } from '../utils/query';
 import { requireAuth } from '../utils/request';
 import { Errors } from '../utils/errors';
+import { isValidDateOnly } from '../utils/date';
 import { z } from 'zod';
 
 const paging = (req: { query: Record<string, unknown> }) => parsePagination(req.query);
 
 const str = (v: unknown) => (typeof v === 'string' ? v : undefined);
+
+const UUID_PATTERN =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+
+const APPOINTMENT_STATUSES = [
+  'PENDING_PAYMENT',
+  'CONFIRMED',
+  'CANCELLED_BY_PATIENT',
+  'CANCELLED_BY_DOCTOR',
+  'CANCELLED_BY_ADMIN',
+  'RESCHEDULED',
+  'COMPLETED',
+  'NO_SHOW',
+  'EXPIRED',
+] as const;
+
+function validateDateRange(from?: string, to?: string) {
+  if (from !== undefined && !isValidDateOnly(from)) {
+    throw Errors.validation([{ path: ['from'], message: 'from must be a valid YYYY-MM-DD date' }]);
+  }
+  if (to !== undefined && !isValidDateOnly(to)) {
+    throw Errors.validation([{ path: ['to'], message: 'to must be a valid YYYY-MM-DD date' }]);
+  }
+  if (from && to && from > to) {
+    throw Errors.validation([{ path: ['to'], message: 'to must be on or after from' }]);
+  }
+}
+
+function validateUuidFilter(path: string, value?: string) {
+  if (value && !UUID_PATTERN.test(value)) {
+    throw Errors.validation([{ path: [path], message: `${path} must be a valid UUID` }]);
+  }
+}
 
 const PAYMENT_STATUSES = [
   'CREATED',
@@ -326,7 +360,21 @@ export const adminPaymentController = {
           orderBy: { createdAt: 'desc' },
           skip: (page - 1) * limit,
           take: limit,
-          include: {
+          select: {
+            id: true,
+            appointmentId: true,
+            patientId: true,
+            doctorId: true,
+            gateway: true,
+            orderId: true,
+            gatewayOrderId: true,
+            transactionId: true,
+            amount: true,
+            currency: true,
+            status: true,
+            paidAt: true,
+            createdAt: true,
+            updatedAt: true,
             patient: { select: { id: true, fullName: true } },
             doctor: { select: { id: true, fullName: true } },
           },
@@ -349,14 +397,16 @@ export const adminPaymentController = {
       if (!payment) throw Errors.notFound('Payment');
       if (payment.status !== 'SUCCESS') throw Errors.paymentFailed();
       const amount = req.body?.amount ?? payment.amount;
-      const refund = await refundService.createRefund(
-        prisma,
-        payment.id,
-        payment.appointment?.id ?? '',
-        amount,
-        req.body?.reason ?? 'admin refund',
-        payment.currency,
-        auth.userId,
+      const refund = await prisma.$transaction((tx) =>
+        refundService.createRefund(
+          tx,
+          payment.id,
+          payment.appointment?.id ?? null,
+          amount,
+          req.body?.reason ?? 'admin refund',
+          payment.currency,
+          auth.userId,
+        ),
       );
       // Admin-initiated refunds are settled immediately in this deployment
       // (no gateway configured); a production setup enqueues the refund job.
@@ -393,12 +443,23 @@ export const adminAppointmentController = {
   list: (async (req, res, next) => {
     try {
       const { page, limit } = paging(req);
+      const status = str(req.query.status);
+      if (status && !APPOINTMENT_STATUSES.includes(status as (typeof APPOINTMENT_STATUSES)[number])) {
+        throw Errors.validation([
+          { path: ['status'], message: `status must be one of: ${APPOINTMENT_STATUSES.join(', ')}` },
+        ]);
+      }
+      const doctorId = str(req.query.doctorId);
+      const patientId = str(req.query.patientId);
+      validateUuidFilter('doctorId', doctorId);
+      validateUuidFilter('patientId', patientId);
       const from = str(req.query.from);
       const to = str(req.query.to);
+      validateDateRange(from, to);
       const where = {
-        ...(req.query.status ? { status: req.query.status as never } : {}),
-        ...(str(req.query.doctorId) ? { doctorId: str(req.query.doctorId) } : {}),
-        ...(str(req.query.patientId) ? { patientId: str(req.query.patientId) } : {}),
+        ...(status ? { status: status as never } : {}),
+        ...(doctorId ? { doctorId } : {}),
+        ...(patientId ? { patientId } : {}),
         ...(from || to
           ? {
               appointmentDate: {
@@ -477,10 +538,14 @@ export const adminMedicalRecordController = {
     try {
       const auth = requireAuth(req);
       const { page, limit } = paging(req);
+      const patientId = str(req.query.patientId);
+      const doctorId = str(req.query.doctorId);
+      validateUuidFilter('patientId', patientId);
+      validateUuidFilter('doctorId', doctorId);
       const filter = {
         type: str(req.query.type),
-        patientId: str(req.query.patientId),
-        doctorId: str(req.query.doctorId),
+        patientId,
+        doctorId,
       };
       const { data, total } = await medicalRecordService.listForAdmin(filter, page, limit);
       await audit({
@@ -668,11 +733,20 @@ export const adminCouponController = {
 export const adminReportController = {
   appointments: (async (req, res, next) => {
     try {
-      const groupBy = str(req.query.groupBy) === 'month' ? 'month' : 'day';
+      const groupRaw = str(req.query.groupBy);
+      if (groupRaw && groupRaw !== 'day' && groupRaw !== 'month') {
+        throw Errors.validation([
+          { path: ['groupBy'], message: 'groupBy must be day or month' },
+        ]);
+      }
+      const groupBy = groupRaw === 'month' ? 'month' : 'day';
+      const from = str(req.query.from);
+      const to = str(req.query.to);
+      validateDateRange(from, to);
       ok(
         res,
         'Appointment report',
-        await reportService.appointments(str(req.query.from), str(req.query.to), groupBy),
+        await reportService.appointments(from, to, groupBy),
       );
     } catch (e) {
       next(e);
@@ -681,11 +755,10 @@ export const adminReportController = {
 
   revenue: (async (req, res, next) => {
     try {
-      ok(
-        res,
-        'Revenue report',
-        await reportService.revenue(str(req.query.from), str(req.query.to)),
-      );
+      const from = str(req.query.from);
+      const to = str(req.query.to);
+      validateDateRange(from, to);
+      ok(res, 'Revenue report', await reportService.revenue(from, to));
     } catch (e) {
       next(e);
     }
@@ -704,6 +777,7 @@ export const adminReportController = {
     try {
       const from = str(req.query.from);
       const to = str(req.query.to);
+      validateDateRange(from, to);
       const [appointments, revenue, doctors] = await Promise.all([
         reportService.appointments(from, to, 'day'),
         reportService.revenue(from, to),
@@ -720,6 +794,7 @@ export const adminReportController = {
       const auth = requireAuth(req);
       const from = str(req.query.from);
       const to = str(req.query.to);
+      validateDateRange(from, to);
       await audit({
         actorId: auth.userId,
         action: 'REPORT_EXPORTED',

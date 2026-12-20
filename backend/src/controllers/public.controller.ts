@@ -4,8 +4,10 @@ import { searchService } from '../services/search.service';
 import { availabilityService } from '../services/availability.service';
 import { cmsService } from '../services/cms.service';
 import { getSetting } from '../services/settings.service';
+import { semanticSearch, similarDoctors } from '../services/ai/semanticSearch.service';
 import { ok, paginate } from '../utils/response';
 import { parsePagination } from '../utils/query';
+import { isValidDateOnly } from '../utils/date';
 
 const str = (v: unknown) => (typeof v === 'string' && v.length ? v : undefined);
 const num = (v: unknown) => (v !== undefined && v !== '' ? Number(v) : undefined);
@@ -37,6 +39,91 @@ export const publicDoctorController = {
     }
   }) as RequestHandler,
 
+  // GET /api/v1/doctors/search/semantic — AI-ranked public doctor search.
+  semanticSearch: (async (req, res, next) => {
+    try {
+      const q = str(req.query.q)?.trim();
+      if (!q || q.length < 3) {
+        return res.status(422).json({
+          success: false,
+          message: 'A search query of at least 3 characters is required',
+          code: 'VALIDATION_ERROR',
+          errors: [{ path: ['q'], message: 'A search query of at least 3 characters is required' }],
+        });
+      }
+      if (q.length > env.AI_MAX_QUERY_CHARS) {
+        return res.status(422).json({
+          success: false,
+          message: `A search query may not exceed ${env.AI_MAX_QUERY_CHARS} characters`,
+          code: 'VALIDATION_ERROR',
+          errors: [
+            {
+              path: ['q'],
+              message: `A search query may not exceed ${env.AI_MAX_QUERY_CHARS} characters`,
+            },
+          ],
+        });
+      }
+
+      const { page, limit } = parsePagination(req.query);
+      const result = await semanticSearch({
+        q,
+        specialization: str(req.query.specialization),
+        location: str(req.query.location),
+        language: str(req.query.language),
+        minExperience: num(req.query.minExperience),
+        maxFee: num(req.query.maxFee),
+        minRating: num(req.query.minRating),
+        consultationType: str(req.query.consultationType),
+        clinicId: str(req.query.clinicId),
+        date: str(req.query.date),
+        availableOnly: req.query.availableOnly === 'true',
+        sort: str(req.query.sort),
+        page,
+        limit,
+      });
+
+      return res.json({
+        success: true,
+        message: 'Doctors',
+        data: result.data,
+        pagination: {
+          page,
+          limit,
+          total: result.total,
+          totalPages: Math.ceil(result.total / limit),
+        },
+        meta: result.meta,
+      });
+    } catch (e) {
+      next(e);
+    }
+  }) as RequestHandler,
+
+  // GET /api/v1/doctors/:id/similar — embedding-based related doctors.
+  similar: (async (req, res, next) => {
+    try {
+      const profile = await searchService.getDoctorProfile(req.params.id);
+      if (!profile) {
+        return res
+          .status(404)
+          .json({ success: false, message: 'Doctor not found', code: 'NOT_FOUND', errors: [] });
+      }
+
+      const requested = Number(req.query.limit);
+      const limit = Number.isFinite(requested) ? Math.min(Math.max(Math.trunc(requested), 1), 10) : 4;
+      const result = await similarDoctors(req.params.id, limit);
+      return res.json({
+        success: true,
+        message: 'Similar doctors',
+        data: result.data,
+        meta: result.meta,
+      });
+    } catch (e) {
+      next(e);
+    }
+  }) as RequestHandler,
+
   // GET /api/v1/doctors/:id (§49)
   getOne: (async (req, res, next) => {
     try {
@@ -56,7 +143,7 @@ export const publicDoctorController = {
   availability: (async (req, res, next) => {
     try {
       const date = str(req.query.date);
-      if (!date || !/^\d{4}-\d{2}-\d{2}$/.test(date)) {
+      if (!date || !isValidDateOnly(date)) {
         return res.status(422).json({
           success: false,
           message: 'A valid date (YYYY-MM-DD) is required',

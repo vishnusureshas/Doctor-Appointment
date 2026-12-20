@@ -47,14 +47,17 @@ export async function processReminder(job: { data: { appointmentId: string; user
 
 // Email body builder (§31): the raw token travels in the link, the message
 // text itself is generic and never contains medical detail.
-function renderEmail(notification: { type: string; message: string; data: unknown }): string {
+function renderEmail(
+  notification: { type: string; message: string },
+  deliveryData?: Record<string, unknown>,
+): string {
   let text = notification.message;
-  const data = (notification.data ?? {}) as { token?: string };
-  if (data.token && notification.type === 'EMAIL_VERIFICATION') {
-    text += `\n\nVerify your account: ${env.APP_URL}/verify-email?token=${data.token}`;
-  } else if (data.token && notification.type === 'PASSWORD_RESET') {
+  const token = typeof deliveryData?.token === 'string' ? deliveryData.token : undefined;
+  if (token && notification.type === 'EMAIL_VERIFICATION') {
+    text += `\n\nVerify your account: ${env.APP_URL}/verify-email?token=${token}`;
+  } else if (token && notification.type === 'PASSWORD_RESET') {
     text +=
-      `\n\nReset your password: ${env.APP_URL}/reset-password?token=${data.token}` +
+      `\n\nReset your password: ${env.APP_URL}/reset-password?token=${token}` +
       '\n\nThis link expires in 30 minutes. If you did not request it, ignore this email.';
   }
   return text;
@@ -63,7 +66,11 @@ function renderEmail(notification: { type: string; message: string; data: unknow
 // Notification delivery processor (§31.5) — real SMTP when configured.
 // Unconfigured channels are marked FAILED (visible), never silently dropped.
 export async function processNotificationDelivery(job: {
-  data: { notificationId: string; channel: string };
+  data: {
+    notificationId: string;
+    channel: string;
+    deliveryData?: Record<string, unknown>;
+  };
 }) {
   const channel = job.data.channel as 'IN_APP' | 'EMAIL' | 'PUSH' | 'SMS';
   const delivery = await prisma.notificationDelivery.findFirst({
@@ -93,7 +100,7 @@ export async function processNotificationDelivery(job: {
         from: env.SMTP_FROM,
         to: user.email,
         subject: notification.title,
-        text: renderEmail(notification),
+        text: renderEmail(notification, job.data.deliveryData),
       });
     } else if (channel === 'PUSH') {
       const tokens = await prisma.deviceToken.findMany({

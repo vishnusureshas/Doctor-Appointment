@@ -28,8 +28,8 @@ const schema = z.object({
   JWT_REFRESH_SECRET: isProd
     ? z.string().min(32, 'JWT_REFRESH_SECRET must be at least 32 chars in production')
     : z.string().min(16).default('dev_refresh_secret_change_me'),
-  JWT_ACCESS_TTL: z.string().default('15m'),
-  JWT_REFRESH_TTL: z.string().default('30d'),
+  JWT_ACCESS_TTL: z.string().regex(/^\d+(ms|s|m|h|d)$/, 'Invalid duration format').default('15m'),
+  JWT_REFRESH_TTL: z.string().regex(/^\d+(ms|s|m|h|d)$/, 'Invalid duration format').default('30d'),
 
   // Separate secret for short-lived private-file URLs. Never reuse a JWT key.
   FILE_SIGNING_SECRET: isProd
@@ -110,6 +110,23 @@ const schema = z.object({
     .transform((v) => v !== 'false'),
   SHUTDOWN_TIMEOUT_MS: z.coerce.number().int().positive().default(15_000),
 
+  // Semantic doctor search. Disabled by default; the keyword search keeps
+  // working when the provider is unavailable or over quota.
+  AI_ENABLED: z
+    .string()
+    .optional()
+    .transform((v) => v === 'true'),
+  AI_PROVIDER: z.enum(['none', 'gemini']).default('none'),
+  GEMINI_API_KEY: z.string().default(''),
+  AI_EMBEDDING_MODEL: z.string().default('gemini-embedding-001'),
+  AI_EMBEDDING_DIMENSIONS: z.coerce.number().int().positive().default(768),
+  AI_TIMEOUT_MS: z.coerce.number().int().positive().default(15_000),
+  AI_MAX_QUERY_CHARS: z.coerce.number().int().min(3).max(2_000).default(200),
+  AI_QUERY_CACHE_TTL_SECONDS: z.coerce.number().int().positive().default(3_600),
+  AI_DAILY_EMBEDDING_LIMIT: z.coerce.number().int().positive().default(900),
+  AI_SEARCH_RATE_LIMIT_PER_MINUTE: z.coerce.number().int().positive().default(30),
+  AI_INDEX_CACHE_TTL_SECONDS: z.coerce.number().int().positive().default(600),
+
   LOG_LEVEL: z.string().default('info'),
 }).superRefine((data, ctx) => {
   if (data.NODE_ENV !== 'production') return;
@@ -160,6 +177,14 @@ const schema = z.object({
       code: z.ZodIssueCode.custom,
       path: ['FILE_SIGNING_SECRET'],
       message: 'Production FILE_SIGNING_SECRET must not be the development default',
+    });
+  }
+
+  if (data.PAYMENT_MODE !== 'live') {
+    ctx.addIssue({
+      code: z.ZodIssueCode.custom,
+      path: ['PAYMENT_MODE'],
+      message: 'Production requires PAYMENT_MODE=live (test_sandbox is not allowed)',
     });
   }
 

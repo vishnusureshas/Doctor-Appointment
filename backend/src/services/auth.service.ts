@@ -4,11 +4,12 @@ import { env } from '../config/env';
 import { logger } from '../config/logger';
 import { Errors } from '../utils/errors';
 import { signAccess, generateRefreshToken, hashToken } from '../utils/tokens';
+import { parseDurationMs } from '../utils/duration';
 import { notify, defaultChannels } from './notification.service';
 import { getPermissionsForUser } from './permission.service';
 import type { UserRole } from '@prisma/client';
 
-const REFRESH_TTL_MS = 30 * 24 * 60 * 60 * 1000; // 30 days
+const REFRESH_TTL_MS = parseDurationMs(env.JWT_REFRESH_TTL);
 const RESET_TTL_MS = 30 * 60 * 1000; // 30 minutes
 const VERIFY_TTL_MS = 24 * 60 * 60 * 1000; // 24 hours
 
@@ -79,15 +80,17 @@ export const authService = {
         {},
         defaultChannels(),
       ).catch((e: unknown) => logger.warn(`ACCOUNT_CREATED notify failed: ${(e as Error).message}`)),
-      // §31.5: verification email carries the raw token (EMAIL channel activates
-      // only when SMTP_URL is configured; the IN_APP row is always created).
+      // §31.5: verification email carries the raw token in the EMAIL job
+      // payload only (EMAIL channel activates only when SMTP_URL is configured;
+      // the IN_APP row is always created and never stores the token).
       notify(
         user.id,
         'EMAIL_VERIFICATION',
         'Verify your email address',
         'Use the link in this email to verify your account.',
-        { token: verifyToken },
+        {},
         defaultChannels(),
+        { emailData: { token: verifyToken } },
       ).catch((e: unknown) => logger.warn(`verification notify failed: ${(e as Error).message}`)),
     ]);
     // Dev fallback while no SMTP provider is configured.
@@ -104,6 +107,7 @@ export const authService = {
     });
     if (dup) throw Errors.validation([{ path: ['email'], message: 'Account already exists' }]);
 
+    const verifyToken = generateRefreshToken();
     const result = await prisma.$transaction(async (tx) => {
       const user = await tx.user.create({
         data: {
@@ -124,19 +128,40 @@ export const authService = {
           verificationStatus: 'PENDING',
         },
       });
+      await tx.emailVerificationToken.create({
+        data: {
+          userId: user.id,
+          tokenHash: hashToken(verifyToken),
+          expiresAt: new Date(Date.now() + VERIFY_TTL_MS),
+        },
+      });
       return { user, doctor };
     });
 
     // §31.1/§31.6: welcome notification for the doctor account, then alert
     // every active admin that a registration awaits verification.
-    await notify(
-      result.user.id,
-      'ACCOUNT_CREATED',
-      'Welcome to Doctor Appointments',
-      'Your doctor account has been created. Complete your profile and submit it for verification.',
-      {},
-      defaultChannels(),
-    ).catch((e: unknown) => logger.warn(`ACCOUNT_CREATED notify failed: ${(e as Error).message}`));
+    await Promise.all([
+      notify(
+        result.user.id,
+        'ACCOUNT_CREATED',
+        'Welcome to Doctor Appointments',
+        'Your doctor account has been created. Verify your email, complete your profile and submit it for verification.',
+        {},
+        defaultChannels(),
+      ).catch((e: unknown) => logger.warn(`ACCOUNT_CREATED notify failed: ${(e as Error).message}`)),
+      notify(
+        result.user.id,
+        'EMAIL_VERIFICATION',
+        'Verify your email address',
+        'Use the link in this email to verify your account.',
+        {},
+        defaultChannels(),
+        { emailData: { token: verifyToken } },
+      ).catch((e: unknown) => logger.warn(`verification notify failed: ${(e as Error).message}`)),
+    ]);
+    if (env.NODE_ENV !== 'production') {
+      logger.warn(`[dev] email verification token for ${input.email}: ${verifyToken}`);
+    }
     void notifyAdminsOfNewDoctor(result.doctor.id).catch((e: unknown) =>
       logger.warn(`doctor-registration admin alert failed: ${(e as Error).message}`),
     );
@@ -149,6 +174,7 @@ export const authService = {
     if (!user) throw Errors.invalidCredentials();
 
     if (user.status === 'SUSPENDED') throw Errors.accountSuspended();
+    if (user.status === 'PENDING_VERIFICATION') throw Errors.accountNotVerified();
     if (user.status === 'INACTIVE') throw Errors.accountInactive();
     if (user.status === 'DELETED') throw Errors.invalidCredentials();
 
@@ -188,6 +214,7 @@ export const authService = {
 
     const user = await prisma.user.findUnique({ where: { id: row.userId } });
     if (!user || user.status === 'INACTIVE') throw Errors.accountInactive();
+    if (user.status === 'PENDING_VERIFICATION') throw Errors.accountNotVerified();
     if (user.status === 'SUSPENDED' || user.status === 'DELETED') {
       throw Errors.invalidCredentials();
     }
@@ -227,13 +254,31 @@ export const authService = {
     });
     if (!row || row.usedAt || row.expiresAt < new Date()) throw Errors.invalidCredentials();
 
-    await prisma.$transaction([
-      prisma.user.update({
-        where: { id: row.userId },
-        data: { emailVerified: true, status: 'ACTIVE' },
-      }),
-      prisma.emailVerificationToken.update({ where: { id: row.id }, data: { usedAt: new Date() } }),
-    ]);
+    await prisma.$transaction(async (tx) => {
+      const user = await tx.user.findUnique({ where: { id: row.userId } });
+      if (!user) throw Errors.invalidCredentials();
+      if (user.status === 'SUSPENDED') throw Errors.accountSuspended();
+      if (user.status === 'DELETED' || user.status === 'INACTIVE') throw Errors.invalidCredentials();
+
+      const now = new Date();
+      const claimed = await tx.emailVerificationToken.updateMany({
+        where: { id: row.id, usedAt: null },
+        data: { usedAt: now },
+      });
+      if (claimed.count !== 1) throw Errors.invalidCredentials();
+      // Only one verification link stays valid at a time.
+      await tx.emailVerificationToken.updateMany({
+        where: { userId: row.userId, usedAt: null },
+        data: { usedAt: now },
+      });
+      await tx.user.update({
+        where: { id: user.id },
+        data: {
+          emailVerified: true,
+          ...(user.status === 'PENDING_VERIFICATION' ? { status: 'ACTIVE' } : {}),
+        },
+      });
+    });
   },
 
   // ---------- PASSWORD RESET (request) ----------
@@ -242,21 +287,29 @@ export const authService = {
     // Do NOT reveal whether the email exists (doc §6.5)
     if (!user) return;
     const token = generateRefreshToken();
-    await prisma.passwordResetToken.create({
-      data: {
-        userId: user.id,
-        tokenHash: hashToken(token),
-        expiresAt: new Date(Date.now() + RESET_TTL_MS),
-      },
-    });
-    // §31.5: reset email carries the raw `token` (fire-and-forget).
+    await prisma.$transaction([
+      // Invalidate earlier unused reset links whenever a new one is issued.
+      prisma.passwordResetToken.updateMany({
+        where: { userId: user.id, usedAt: null },
+        data: { usedAt: new Date() },
+      }),
+      prisma.passwordResetToken.create({
+        data: {
+          userId: user.id,
+          tokenHash: hashToken(token),
+          expiresAt: new Date(Date.now() + RESET_TTL_MS),
+        },
+      }),
+    ]);
+    // §31.5: reset email carries the raw `token` in the EMAIL job payload only.
     void notify(
       user.id,
       'PASSWORD_RESET',
       'Reset your password',
       'A password reset was requested for your account.',
-      { token },
+      {},
       defaultChannels(),
+      { emailData: { token } },
     ).catch((e: unknown) => logger.warn(`password-reset notify failed: ${(e as Error).message}`));
     // Dev fallback while no SMTP provider is configured.
     if (env.NODE_ENV !== 'production') {
@@ -270,18 +323,25 @@ export const authService = {
       where: { tokenHash: hashToken(rawToken) },
     });
     if (!row || row.usedAt || row.expiresAt < new Date()) throw Errors.invalidCredentials();
+    const passwordHash = await argon2.hash(newPassword);
 
-    await prisma.$transaction([
-      prisma.user.update({
-        where: { id: row.userId },
-        data: { passwordHash: await argon2.hash(newPassword) },
-      }),
-      prisma.passwordResetToken.update({ where: { id: row.id }, data: { usedAt: new Date() } }),
+    await prisma.$transaction(async (tx) => {
+      const now = new Date();
+      const claimed = await tx.passwordResetToken.updateMany({
+        where: { id: row.id, usedAt: null },
+        data: { usedAt: now },
+      });
+      if (claimed.count !== 1) throw Errors.invalidCredentials();
+      await tx.passwordResetToken.updateMany({
+        where: { userId: row.userId, usedAt: null },
+        data: { usedAt: now },
+      });
+      await tx.user.update({ where: { id: row.userId }, data: { passwordHash } });
       // invalidate all sessions after reset
-      prisma.refreshSession.updateMany({
+      await tx.refreshSession.updateMany({
         where: { userId: row.userId, revokedAt: null },
-        data: { revokedAt: new Date() },
-      }),
-    ]);
+        data: { revokedAt: now },
+      });
+    });
   },
 };

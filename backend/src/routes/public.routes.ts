@@ -1,5 +1,5 @@
 import { Router } from 'express';
-import { searchRateLimiter } from '../middleware/rateLimit';
+import { aiSearchRateLimiter, searchRateLimiter } from '../middleware/rateLimit';
 import {
   publicDoctorController,
   cmsPublicController,
@@ -14,15 +14,25 @@ import { reviewController } from '../controllers/healthcare.controller';
 export const publicDoctorRoutes = Router();
 
 publicDoctorRoutes.get('/', searchRateLimiter, publicDoctorController.search);
+publicDoctorRoutes.get(
+  '/search/semantic',
+  aiSearchRateLimiter,
+  publicDoctorController.semanticSearch,
+);
+publicDoctorRoutes.get(
+  '/:id/similar',
+  searchRateLimiter,
+  publicDoctorController.similar,
+);
 publicDoctorRoutes.get('/:id/availability', searchRateLimiter, publicDoctorController.availability);
 publicDoctorRoutes.get('/:id/reviews', searchRateLimiter, reviewController.listForDoctor);
-publicDoctorRoutes.get('/:id', publicDoctorController.getOne);
+publicDoctorRoutes.get('/:id', searchRateLimiter, publicDoctorController.getOne);
 
 export const cmsRoutes = Router();
-cmsRoutes.get('/:slug', cmsPublicController.get);
+cmsRoutes.get('/:slug', searchRateLimiter, cmsPublicController.get);
 
 export const statusRoutes = Router();
-statusRoutes.get('/', statusController.get);
+statusRoutes.get('/', searchRateLimiter, statusController.get);
 
 // §49: /api/v1/availability/doctors/:id — alias of the doctor availability
 // lookup so clients can use a stable /availability prefix.
@@ -32,9 +42,9 @@ availabilityRoutes.get('/doctors/:id', searchRateLimiter, publicDoctorController
 // §34.2: public read of the safe settings subset (booking policies +
 // platform defaults). Internal/privileged settings stay under /admin.
 export const publicSettingsRoutes = Router();
-publicSettingsRoutes.get('/', publicSettingsController.get);
+publicSettingsRoutes.get('/', searchRateLimiter, publicSettingsController.get);
 
 // §53 — public list/detail of active clinics (multi-location doctors).
 export const publicClinicRoutes = Router();
 publicClinicRoutes.get('/', searchRateLimiter, clinicController.list);
-publicClinicRoutes.get('/:id', clinicController.getOne);
+publicClinicRoutes.get('/:id', searchRateLimiter, clinicController.getOne);

@@ -1,9 +1,15 @@
 import { z } from 'zod';
+import { DATE_ONLY_PATTERN, isValidDateOnly } from '../utils/date';
+
+const dateOnlySchema = z
+  .string()
+  .regex(DATE_ONLY_PATTERN)
+  .refine(isValidDateOnly, 'Expected a valid YYYY-MM-DD date');
 
 export const createAppointmentSchema = z.object({
   doctorId: z.string().uuid(),
   clinicId: z.string().uuid().optional(),
-  appointmentDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+  appointmentDate: dateOnlySchema,
   startTime: z.string().regex(/^\d{2}:\d{2}$/),
   consultationType: z.enum(['IN_PERSON', 'VIDEO', 'PHONE']),
   reason: z.string().max(500).optional(),
@@ -16,7 +22,7 @@ export const paginationSchema = z.object({
 });
 
 export const rescheduleAppointmentSchema = z.object({
-  appointmentDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+  appointmentDate: dateOnlySchema,
   startTime: z.string().regex(/^\d{2}:\d{2}$/),
 });
 

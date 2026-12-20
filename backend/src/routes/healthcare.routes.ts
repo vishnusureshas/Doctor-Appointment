@@ -14,6 +14,7 @@ import {
   updatePrescriptionSchema,
   createMedicalRecordSchema,
   createReviewSchema,
+  updateReviewSchema,
   reportReviewSchema,
   replyReviewSchema,
   createComplaintSchema,
@@ -74,7 +75,12 @@ reviewRoutes.post(
   validate(replyReviewSchema),
   reviewController.reply,
 );
-reviewRoutes.patch('/:id', requireRole('PATIENT'), reviewController.update);
+reviewRoutes.patch(
+  '/:id',
+  requireRole('PATIENT'),
+  validate(updateReviewSchema),
+  reviewController.update,
+);
 reviewRoutes.delete('/:id', requireRole('PATIENT'), reviewController.remove);
 
 // ---------- COMPLAINTS (§28) ----------

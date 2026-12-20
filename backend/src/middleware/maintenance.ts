@@ -10,7 +10,15 @@ export const maintenanceGuard: RequestHandler = async (req, _res, next) => {
     const on = await getSetting<boolean>('maintenance_mode', false);
     if (!on) return next();
 
-    if (req.path.startsWith('/admin') || req.path.startsWith('/health')) {
+    // Admin operations stay accessible, and payment webhooks must keep flowing
+    // so already-captured payments are never left unconfirmed during maintenance.
+    if (
+      req.path.startsWith('/api/v1/admin') ||
+      req.path.startsWith('/admin') ||
+      req.path.startsWith('/health') ||
+      req.path.startsWith('/api/v1/health') ||
+      req.path.startsWith('/api/v1/payments/webhook')
+    ) {
       return next();
     }
     if (req.method !== 'GET') {

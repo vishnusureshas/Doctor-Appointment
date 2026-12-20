@@ -2,10 +2,11 @@ import type { RequestHandler } from 'express';
 import { authService } from '../services/auth.service';
 import { ok } from '../utils/response';
 import { env } from '../config/env';
+import { parseDurationMs } from '../utils/duration';
 
 const REFRESH_COOKIE = 'refresh_token';
 const SESSION_HINT_COOKIE = 'session_hint';
-const REFRESH_MAX_AGE = 30 * 24 * 60 * 60 * 1000;
+const REFRESH_MAX_AGE = parseDurationMs(env.JWT_REFRESH_TTL);
 
 const refreshCookieOptions = {
   httpOnly: true,

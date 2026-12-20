@@ -15,6 +15,10 @@ const MEDICAL_RECORD_TYPES = new Set([
   'DIAGNOSIS',
 ]);
 
+// Patients can only upload their own lab reports / medical documents; clinical
+// record types (consultation, prescription, diagnosis) are doctor-authored.
+const PATIENT_UPLOAD_TYPES = new Set(['LAB_REPORT', 'MEDICAL_DOCUMENT']);
+
 export const medicalRecordService = {
   async listForActor(actor: { role: string; profileId?: string }, type?: string, page = 1, limit = 20) {
     if (type && !MEDICAL_RECORD_TYPES.has(type)) {
@@ -106,6 +110,14 @@ export const medicalRecordService = {
       file?: { buffer: Buffer; originalName: string; mimeType?: string };
     },
   ) {
+    if (!PATIENT_UPLOAD_TYPES.has(input.type)) {
+      throw Errors.validation([
+        {
+          path: ['type'],
+          message: 'Patients may only upload LAB_REPORT or MEDICAL_DOCUMENT records',
+        },
+      ]);
+    }
     if (input.appointmentId) {
       const appt = await prisma.appointment.findUnique({ where: { id: input.appointmentId } });
       if (!appt || appt.patientId !== patientId) throw Errors.forbidden();

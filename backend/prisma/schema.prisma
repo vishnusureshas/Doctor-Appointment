@@ -303,6 +303,7 @@ model Doctor {
   reviews         Review[]
   earnings        DoctorEarning[]
   documents       DoctorDocument[]
+  embedding       DoctorEmbedding?
 
   @@index([verificationStatus])
   @@index([isActive, verificationStatus])
@@ -337,6 +338,22 @@ model DoctorDocument {
 
   @@index([doctorId, status])
   @@map("doctor_documents")
+}
+
+// Public-profile embeddings for semantic doctor search. Patient data is never
+// included. The MVP stores vectors as double precision[] and ranks in Node so
+// CI does not need the pgvector extension.
+model DoctorEmbedding {
+  doctorId    String   @id @map("doctor_id") @db.Uuid
+  model       String
+  dimensions  Int
+  contentHash String   @map("content_hash")
+  embedding   Float[]
+  updatedAt   DateTime @updatedAt @map("updated_at")
+
+  doctor Doctor @relation(fields: [doctorId], references: [id], onDelete: Cascade)
+
+  @@map("doctor_embeddings")
 }
 
 model RefreshSession {

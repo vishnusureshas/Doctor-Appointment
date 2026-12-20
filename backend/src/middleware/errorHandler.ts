@@ -44,6 +44,14 @@ export const errorHandler: ErrorRequestHandler = (err, _req, res, _next) => {
         errors: [],
       });
     }
+    if (err.code === 'P2023') {
+      return res.status(422).json({
+        success: false,
+        message: 'Invalid identifier',
+        code: 'VALIDATION_ERROR',
+        errors: [],
+      });
+    }
   }
 
   logger.error({ err }, 'Unhandled error');

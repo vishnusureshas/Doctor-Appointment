@@ -1,6 +1,7 @@
 import { prisma } from '../config/prisma';
 import { logger } from '../config/logger';
 import { notify } from './notification.service';
+import { indexDoctor } from './ai/indexing.service';
 import { AppError, Errors } from '../utils/errors';
 import { savePrivateFile } from '../utils/storage';
 import type { z } from 'zod';
@@ -36,14 +37,17 @@ export const doctorService = {
     const doctor = await prisma.doctor.findUnique({ where: { id: doctorId } });
     if (!doctor) throw Errors.notFound('Doctor');
 
-    // Registration number is locked once the doctor is verified (admin-governed).
-    if (data.registrationNumber && doctor.verificationStatus === 'VERIFIED') {
+    // Registration number is locked once the doctor is verified or suspended (admin-governed).
+    if (
+      data.registrationNumber &&
+      ['VERIFIED', 'SUSPENDED'].includes(doctor.verificationStatus)
+    ) {
       throw Errors.forbidden();
     }
 
     const { specializationIds, ...doctorData } = data;
 
-    return prisma.$transaction(async (tx) => {
+    const updated = await prisma.$transaction(async (tx) => {
       if (specializationIds) {
         const unique = [...new Set(specializationIds)];
         const found = await tx.specialization.count({
@@ -71,6 +75,11 @@ export const doctorService = {
         },
       });
     });
+
+    void indexDoctor(doctorId).catch((e: unknown) =>
+      logger.warn(`AI reindex after profile update failed: ${(e as Error).message}`),
+    );
+    return updated;
   },
 
   async addDocument(
@@ -108,6 +117,9 @@ export const doctorService = {
     if (!doctor) throw Errors.notFound('Doctor');
     if (doctor.verificationStatus === 'VERIFIED') {
       throw new AppError(409, 'ALREADY_VERIFIED', 'Doctor is already verified');
+    }
+    if (doctor.verificationStatus === 'SUSPENDED') {
+      throw new AppError(409, 'DOCTOR_SUSPENDED', 'Suspended doctors cannot submit for verification');
     }
 
     const errors: unknown[] = [];
@@ -171,6 +183,9 @@ export const doctorService = {
       if (doctor.verificationStatus === 'VERIFIED') {
         throw new AppError(409, 'ALREADY_VERIFIED', 'Doctor is already verified');
       }
+      if (doctor.verificationStatus !== 'PENDING') {
+        throw Errors.invalidTransition();
+      }
 
       // A doctor may only be approved after completing the §17.1 submit checks:
       // real registration number, qualification, >=1 specialization, >=1 required document.
@@ -193,6 +208,7 @@ export const doctorService = {
         where: { id: doctorId },
         data: {
           verificationStatus: 'VERIFIED',
+          isActive: true,
           reviewedBy: adminId,
           reviewedAt: new Date(),
           rejectionReason: null,
@@ -221,6 +237,9 @@ export const doctorService = {
       'Your doctor profile has been approved. Patients can now book appointments with you.',
       { doctorId },
     ).catch((e: unknown) => logger.warn(`DOCTOR_VERIFIED notify failed: ${(e as Error).message}`));
+    void indexDoctor(doctorId).catch((e: unknown) =>
+      logger.warn(`AI reindex after doctor approval failed: ${(e as Error).message}`),
+    );
     return result.updated;
   },
 
@@ -228,6 +247,7 @@ export const doctorService = {
     const result = await prisma.$transaction(async (tx) => {
       const doctor = await tx.doctor.findUnique({ where: { id: doctorId } });
       if (!doctor) throw Errors.notFound('Doctor');
+      if (doctor.verificationStatus !== 'PENDING') throw Errors.invalidTransition();
 
       const updated = await tx.doctor.update({
         where: { id: doctorId },
@@ -264,6 +284,7 @@ export const doctorService = {
     const result = await prisma.$transaction(async (tx) => {
       const doctor = await tx.doctor.findUnique({ where: { id: doctorId } });
       if (!doctor) throw Errors.notFound('Doctor');
+      if (doctor.verificationStatus === 'SUSPENDED') throw Errors.invalidTransition();
 
       const updated = await tx.doctor.update({
         where: { id: doctorId },

@@ -1,4 +1,10 @@
 import { z } from 'zod';
+import { DATE_ONLY_PATTERN, isValidDateOnly } from '../utils/date';
+
+const dateOnlySchema = z
+  .string()
+  .regex(DATE_ONLY_PATTERN)
+  .refine(isValidDateOnly, 'Expected a valid YYYY-MM-DD date');
 
 export const prescriptionItemSchema = z.object({
   medicineName: z.string().min(1).max(200),
@@ -13,19 +19,20 @@ export const createPrescriptionSchema = z.object({
   appointmentId: z.string().uuid(),
   diagnosis: z.string().max(1000).optional(),
   instructions: z.string().max(2000).optional(),
-  followUpDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
+  followUpDate: dateOnlySchema.optional(),
   items: z.array(prescriptionItemSchema).min(1).max(50),
 });
 
 export const updatePrescriptionSchema = z.object({
   diagnosis: z.string().max(1000).optional(),
   instructions: z.string().max(2000).optional(),
-  followUpDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
+  followUpDate: dateOnlySchema.optional(),
   items: z.array(prescriptionItemSchema).min(1).max(50).optional(),
 });
 
 export const createMedicalRecordSchema = z.object({
-  type: z.enum(['CONSULTATION', 'PRESCRIPTION', 'LAB_REPORT', 'MEDICAL_DOCUMENT', 'DIAGNOSIS']),
+  // Patients may only upload their own lab reports / medical documents.
+  type: z.enum(['LAB_REPORT', 'MEDICAL_DOCUMENT']),
   title: z.string().min(1).max(255),
   notes: z.string().max(2000).optional(),
   appointmentId: z.string().uuid().optional(),
@@ -34,6 +41,11 @@ export const createMedicalRecordSchema = z.object({
 export const createReviewSchema = z.object({
   appointmentId: z.string().uuid(),
   rating: z.coerce.number().int().min(1).max(5),
+  comment: z.string().max(1000).optional(),
+});
+
+export const updateReviewSchema = z.object({
+  rating: z.coerce.number().int().min(1).max(5).optional(),
   comment: z.string().max(1000).optional(),
 });
 

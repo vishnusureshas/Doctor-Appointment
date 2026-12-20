@@ -6,8 +6,26 @@ import { audit } from '../utils/audit';
 // Admin user management (guide §48 / doc §47): permission-gated in routes;
 // suspension invalidates active sessions; every action writes an audit log.
 
+const USER_ROLES = ['PATIENT', 'DOCTOR', 'ADMIN', 'SUPER_ADMIN'] as const;
+const ACCOUNT_STATUSES = [
+  'ACTIVE',
+  'INACTIVE',
+  'SUSPENDED',
+  'PENDING_VERIFICATION',
+  'DELETED',
+] as const;
+
 export const adminUserService = {
   async list(filter: { role?: string; status?: string; search?: string }, page: number, limit: number) {
+    if (filter.role && !USER_ROLES.includes(filter.role as (typeof USER_ROLES)[number])) {
+      throw Errors.validation([{ path: ['role'], message: 'Invalid role filter' }]);
+    }
+    if (
+      filter.status &&
+      !ACCOUNT_STATUSES.includes(filter.status as (typeof ACCOUNT_STATUSES)[number])
+    ) {
+      throw Errors.validation([{ path: ['status'], message: 'Invalid status filter' }]);
+    }
     const where = {
       ...(filter.role ? { role: filter.role as never } : {}),
       ...(filter.status ? { status: filter.status as never } : {}),
@@ -66,8 +84,9 @@ export const adminUserService = {
   },
 
   async update(adminId: string, userId: string, data: { phone?: string; emailVerified?: boolean }) {
-    await this.get(userId);
-    const updated = await prisma.user.update({ where: { id: userId }, data });
+    const target = await this.get(userId);
+    if (target.role === 'SUPER_ADMIN') throw Errors.forbidden();
+    await prisma.user.update({ where: { id: userId }, data });
     await audit({
       actorId: adminId,
       action: 'USER_UPDATED',
@@ -75,7 +94,7 @@ export const adminUserService = {
       resourceId: userId,
       newValue: data,
     });
-    return updated;
+    return this.get(userId);
   },
 
   async setStatus(adminId: string, userId: string, status: 'ACTIVE' | 'INACTIVE' | 'SUSPENDED', reason?: string) {
@@ -193,10 +212,10 @@ export const adminUserService = {
     actor: { userId: string; role: string },
     input: { email: string; password: string; fullName: string; roleId: string },
   ) {
+    // Appendix A: admin account management is SUPER_ADMIN-only.
+    if (actor.role !== 'SUPER_ADMIN') throw Errors.forbidden();
     const role = await prisma.adminRole.findUnique({ where: { id: input.roleId } });
     if (!role) throw Errors.notFound('Admin role');
-    // Only a SUPER_ADMIN may provision another SUPER_ADMIN (§9.1).
-    if (role.name === 'SUPER_ADMIN' && actor.role !== 'SUPER_ADMIN') throw Errors.forbidden();
 
     const dup = await prisma.user.findUnique({ where: { email: input.email } });
     if (dup) throw Errors.validation([{ path: ['email'], message: 'Account already exists' }]);
@@ -239,22 +258,19 @@ export const adminUserService = {
     adminUserId: string,
     data: { fullName?: string; roleId?: string; isActive?: boolean },
   ) {
+    // §2.4 / Appendix A: admin account management is SUPER_ADMIN-only.
+    if (actor.role !== 'SUPER_ADMIN') throw Errors.forbidden();
+
     const existing = await prisma.adminUser.findUnique({
       where: { id: adminUserId },
       include: { role: { select: { name: true } } },
     });
     if (!existing) throw Errors.notFound('Admin user');
 
-    // §2.4 / Appendix A: admin account management is SUPER_ADMIN-only.
-    if (existing.role.name === 'SUPER_ADMIN' && actor.role !== 'SUPER_ADMIN') {
-      throw Errors.forbidden();
-    }
-
     let targetRoleName: string | undefined;
     if (data.roleId) {
       const role = await prisma.adminRole.findUnique({ where: { id: data.roleId } });
       if (!role) throw Errors.notFound('Admin role');
-      if (role.name === 'SUPER_ADMIN' && actor.role !== 'SUPER_ADMIN') throw Errors.forbidden();
       targetRoleName = role.name;
     }
 
