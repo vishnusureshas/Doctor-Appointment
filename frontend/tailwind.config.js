@@ -30,11 +30,17 @@ export default {
         },
         surface: { DEFAULT: '#ffffff', muted: '#f8fafc', border: '#e2e8f0' },
       },
+      fontFamily: {
+        sans: ['Inter', 'ui-sans-serif', 'system-ui', 'sans-serif'],
+        display: ['"Plus Jakarta Sans"', 'Inter', 'ui-sans-serif', 'system-ui', 'sans-serif'],
+      },
       borderRadius: { '4xl': '2rem' },
       boxShadow: {
         card: '0 1px 3px rgba(15, 23, 42, 0.08)',
         soft: '0 18px 40px -24px rgba(15, 23, 42, 0.25)',
         lift: '0 24px 60px -28px rgba(37, 94, 209, 0.35)',
+        glow: '0 24px 70px -34px rgba(30, 64, 175, 0.35), inset 0 1px 0 rgba(255, 255, 255, 0.85)',
+        'glow-teal': '0 24px 70px -34px rgba(13, 148, 136, 0.35), inset 0 1px 0 rgba(255, 255, 255, 0.85)',
       },
       keyframes: {
         float: {
