@@ -41,6 +41,7 @@ export default function Register() {
     register,
     handleSubmit,
     watch,
+    setError,
     formState: { errors },
   } = useForm({
     resolver: zodResolver(registerSchema),
@@ -71,7 +72,13 @@ export default function Register() {
       setSentTo(values.email);
       toast.success('Registration successful');
     } catch (error) {
-      handleApiError(error?.data ?? error);
+      handleApiError(error?.data ?? error, {
+        setFieldErrors: (field, message) => {
+          if (['fullName', 'email', 'password', 'phone'].includes(field)) {
+            setError(field, { type: 'server', message });
+          }
+        },
+      });
     }
   };
 

@@ -25,4 +25,8 @@ export const Errors = {
   paymentFailed: () => new AppError(400, 'PAYMENT_FAILED', 'Payment failed'),
   refundFailed: () => new AppError(400, 'REFUND_FAILED', 'Refund failed'),
   validation: (errors: unknown[]) => new AppError(422, 'VALIDATION_ERROR', 'Validation failed', errors),
+  accountExists: () =>
+    new AppError(422, 'VALIDATION_ERROR', 'An account with this email already exists', [
+      { path: ['email'], message: 'An account with this email already exists' },
+    ]),
 };

@@ -42,17 +42,19 @@ async function notifyAdminsOfNewDoctor(doctorId: string) {
 export const authService = {
   // ---------- PATIENT REGISTRATION ----------
   async registerPatient(input: { fullName: string; email: string; password: string; phone?: string }) {
+    const email = input.email.trim().toLowerCase();
+    const phone = input.phone?.trim() || undefined;
     const dup = await prisma.user.findFirst({
-      where: { OR: [{ email: input.email }, ...(input.phone ? [{ phone: input.phone }] : [])] },
+      where: { email: { equals: email, mode: 'insensitive' } },
     });
-    if (dup) throw Errors.validation([{ path: ['email'], message: 'Account already exists' }]);
+    if (dup) throw Errors.accountExists();
 
     const verifyToken = generateRefreshToken();
     const user = await prisma.$transaction(async (tx) => {
       const created = await tx.user.create({
         data: {
-          email: input.email,
-          phone: input.phone,
+          email,
+          phone,
           passwordHash: await argon2.hash(input.password),
           role: 'PATIENT',
           status: 'PENDING_VERIFICATION',
@@ -102,17 +104,19 @@ export const authService = {
 
   // ---------- DOCTOR REGISTRATION ----------
   async registerDoctor(input: { fullName: string; email: string; password: string; phone?: string }) {
+    const email = input.email.trim().toLowerCase();
+    const phone = input.phone?.trim() || undefined;
     const dup = await prisma.user.findFirst({
-      where: { OR: [{ email: input.email }, ...(input.phone ? [{ phone: input.phone }] : [])] },
+      where: { email: { equals: email, mode: 'insensitive' } },
     });
-    if (dup) throw Errors.validation([{ path: ['email'], message: 'Account already exists' }]);
+    if (dup) throw Errors.accountExists();
 
     const verifyToken = generateRefreshToken();
     const result = await prisma.$transaction(async (tx) => {
       const user = await tx.user.create({
         data: {
-          email: input.email,
-          phone: input.phone,
+          email,
+          phone,
           passwordHash: await argon2.hash(input.password),
           role: 'DOCTOR',
           status: 'PENDING_VERIFICATION',
@@ -170,7 +174,9 @@ export const authService = {
 
   // ---------- LOGIN (all roles) ----------
   async login(email: string, password: string, meta: { ip?: string; userAgent?: string }) {
-    const user = await prisma.user.findUnique({ where: { email } });
+    const user = await prisma.user.findFirst({
+      where: { email: { equals: email.trim().toLowerCase(), mode: 'insensitive' } },
+    });
     if (!user) throw Errors.invalidCredentials();
 
     if (user.status === 'SUSPENDED') throw Errors.accountSuspended();
@@ -283,7 +289,9 @@ export const authService = {
 
   // ---------- PASSWORD RESET (request) ----------
   async requestPasswordReset(email: string) {
-    const user = await prisma.user.findUnique({ where: { email } });
+    const user = await prisma.user.findFirst({
+      where: { email: { equals: email.trim().toLowerCase(), mode: 'insensitive' } },
+    });
     // Do NOT reveal whether the email exists (doc §6.5)
     if (!user) return;
     const token = generateRefreshToken();

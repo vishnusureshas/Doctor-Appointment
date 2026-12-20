@@ -1,24 +1,23 @@
 import { z } from 'zod';
 
-const password = z
-  .string()
-  .min(8, 'Password must be at least 8 characters')
-  .max(72, 'Password must be at most 72 characters');
+const email = z.string().trim().email('Enter a valid email').transform((v) => v.toLowerCase());
+
+const password = z.string().min(8, 'Password must be at least 8 characters');
 
 export const registerSchema = z.object({
-  fullName: z.string().min(2).max(120),
-  email: z.string().email(),
+  fullName: z.string().trim().min(1, 'Full name is required').max(120),
+  email,
   password,
-  phone: z.string().min(6).max(20).optional(),
+  phone: z.string().trim().optional(),
 });
 
 export const loginSchema = z.object({
-  email: z.string().email(),
+  email,
   password: z.string().min(1, 'Password is required'),
 });
 
 export const forgotPasswordSchema = z.object({
-  email: z.string().email(),
+  email,
 });
 
 export const resetPasswordSchema = z.object({

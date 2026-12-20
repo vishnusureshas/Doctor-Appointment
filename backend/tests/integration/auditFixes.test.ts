@@ -265,6 +265,43 @@ describe('AUDIT REGRESSIONS — cancellation policy', () => {
 describe('AUDIT REGRESSIONS — auth & patients', () => {
   beforeEach(resetDb);
 
+  it('registration allows a shared phone and normalizes email/name input', async () => {
+    const phone = '9876543210';
+    const firstEmail = uniq('sharedphone1');
+    const secondEmail = uniq('sharedphone2');
+    const password = 'Password123!';
+
+    const first = await api()
+      .post('/api/v1/auth/register/patient')
+      .send({ fullName: 'A', email: `  ${firstEmail.toUpperCase()}  `, password, phone });
+    expect(first.status).toBe(201);
+
+    const second = await api()
+      .post('/api/v1/auth/register/patient')
+      .send({ fullName: 'Second Patient', email: secondEmail, password, phone });
+    expect(second.status).toBe(201);
+
+    const stored = await prisma.user.findUniqueOrThrow({ where: { email: secondEmail } });
+    expect(stored.phone).toBe(phone);
+    const firstUser = await prisma.user.findUniqueOrThrow({ where: { email: firstEmail } });
+    expect(firstUser.emailVerified).toBe(false);
+  });
+
+  it('duplicate email returns a clear validation message case-insensitively', async () => {
+    const email = uniq('duplicate');
+    const reg = await api()
+      .post('/api/v1/auth/register/patient')
+      .send({ fullName: 'First Patient', email, password: 'Password123!' });
+    expect(reg.status).toBe(201);
+
+    const dup = await api()
+      .post('/api/v1/auth/register/patient')
+      .send({ fullName: 'Second Patient', email: email.toUpperCase(), password: 'Password123!' });
+    expect(dup.status).toBe(422);
+    expect(dup.body.message).toMatch(/already exists/i);
+    expect(dup.body.errors[0].path).toEqual(['email']);
+  });
+
   it('pending accounts cannot log in and verification tokens are not stored in notifications', async () => {
     const email = uniq('pending');
     const reg = await api()
