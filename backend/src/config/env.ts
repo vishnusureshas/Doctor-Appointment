@@ -180,14 +180,8 @@ const schema = z.object({
     });
   }
 
-  if (data.PAYMENT_MODE !== 'live') {
-    ctx.addIssue({
-      code: z.ZodIssueCode.custom,
-      path: ['PAYMENT_MODE'],
-      message: 'Production requires PAYMENT_MODE=live (test_sandbox is not allowed)',
-    });
-  }
-
+  // test_sandbox remains allowed in production for the documented Render demo
+  // deployment (see render.yaml / DEPLOYMENT.md); live mode still requires keys.
   if (data.PAYMENT_MODE === 'live' && (!data.PAYMENT_KEY_ID || !data.PAYMENT_KEY_SECRET)) {
     ctx.addIssue({
       code: z.ZodIssueCode.custom,
